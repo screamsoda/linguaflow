@@ -28,7 +28,7 @@ class Tests(unittest.TestCase):
         return self.request('/api/online',{'text':q,'source':f,'target':t,**kw})
     def test_health_diagnostics_and_cors(self):
         status,obj,_=self.request('/api/health')
-        self.assertEqual((status,obj['version']),(200,'2.5.12'))
+        self.assertEqual((status,obj['version']),(200,'2.5.14'))
         self.assertEqual(self.request('/api/diagnostics')[1]['serverEngine']['directDirections'],len(m.MANIFEST))
         self.assertEqual(self.request('/api/online',method='OPTIONS')[0],204)
         self.assertEqual(self.request('/api/online',method='OPTIONS',origin='https://other.example')[0],403)
@@ -75,7 +75,7 @@ class Tests(unittest.TestCase):
             self.assertEqual(self.request('/api/speech',{'text':'Kumusta','language':'tl'})[0],422)
         info=self.request('/api/speech')[1]
         self.assertEqual(set(info['neuralVoices']),set(n.VOICES))
-        self.assertEqual(info['version'],'2.5.12')
+        self.assertEqual(info['version'],'2.5.14')
         self.assertEqual(self.request('/.lf-voice-models/as/verified.json')[0],404)
     def test_bengali_romanization(self):
         self.assertTrue(server.romanize_server.romanize('বাংলা','bn').startswith('bā'))

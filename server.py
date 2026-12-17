@@ -9,7 +9,7 @@ from collections import OrderedDict
 from email.utils import parsedate_to_datetime
 import json, os, time, webbrowser, threading
 
-VERSION = '2.5.12'
+VERSION = '2.5.14'
 import server_models
 import speech_synth, romanize_server, neural_speech
 ALLOWED = {('translate.googleapis.com', '/translate_a/single'),
@@ -160,6 +160,23 @@ class Handler(SimpleHTTPRequestHandler):
     def do_POST(self):
         path=urlsplit(self.path).path
         if path in ('/api/speech','/api/tts','/api/romanize'):return self.auxiliary('/api/speech' if path=='/api/tts' else path)
+        if path=='/api/detect':
+            if not self.origin_allowed():return self.reply(403,{'error':'Origin not allowed'})
+            try:
+                if self.headers.get_content_type()!='application/json':raise ValueError()
+                size=int(self.headers.get('Content-Length','0'))
+                if not 1<=size<=24000:raise ValueError()
+                text=json.loads(self.rfile.read(size))['text']
+                if not isinstance(text,str) or not 1<=len(text)<=3000:raise ValueError()
+            except (ValueError,TypeError,KeyError):return self.reply(400,{'error':'Invalid detection request'})
+            try:
+                from langdetect import detect_langs,DetectorFactory
+                DetectorFactory.seed=0
+                best=detect_langs(text)[0]
+                language={'zh-cn':'zh-CN','zh-tw':'zh-TW','fil':'tl'}.get(best.lang,best.lang)
+                if best.prob<0.70:return self.reply(422,{'error':'Source language uncertain; select it manually'})
+                return self.reply(200,{'language':language,'confidence':round(best.prob,3)})
+            except Exception:return self.reply(422,{'error':'Language detection unavailable or uncertain; select the source manually'})
         if path!='/api/online':
             return self.reply(404,{'error':'Unknown endpoint'})
         if not self.origin_allowed():

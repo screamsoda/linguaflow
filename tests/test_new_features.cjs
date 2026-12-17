@@ -1,0 +1,38 @@
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict'),path=require('node:path');
+class Element{
+ constructor(){this.children=[];this.hidden=false;this.disabled=false;this.textContent='';this.value='';this.dataset={};this.style={};this.classes=new Set();this.classList={add:x=>this.classes.add(x),toggle:(x,v)=>v?this.classes.add(x):this.classes.delete(x)};this.events={};this.width=1000;this.height=480;this.options=[];}
+ append(...a){this.children.push(...a)}
+ replaceChildren(...a){this.children=a;this.options=a;}
+ add(o){this.options.push(o)}
+ addEventListener(k,v){(this.events[k]??=[]).push(v)}
+ setAttribute(){}
+ getContext(){return new Proxy({},{get:()=>()=>{}});}
+}
+const project=process.argv[2]||path.resolve(__dirname,'..');
+const p=fs.existsSync(path.join(project,'index.html'))?path.join(project,'index.html'):path.join(project,'app/src/main/assets/index.html');
+const html=fs.readFileSync(p,'utf8');
+const start=html.indexOf('// 200-word test:'),end=html.indexOf('// SHORT EXPRESSIONS —',start);assert(start>0&&end>start);
+const ids=new Map(),$=k=>{if(!ids.has(k))ids.set(k,new Element());return ids.get(k)};
+const source=$('sourceLang'),target=$('targetLang');source.value='en';target.value='es';source.options=[{value:'en'},{value:'es'}];
+$('w200Level').value='0';let saved='',fail=false;
+const context=vm.createContext({$,source,target,screen:'word200',translationMode:'online',console,document:{createElement:()=>new Element()},Option:function(t,v){this.text=t;this.value=v;},langName:x=>x,isEnglish:x=>x==='en',needsRoman:()=>false,distinctRoman:(a,b)=>a===b?'':b,getRomanization:async()=>'',wordTranslate:async(w,l)=>{if(fail)throw Error('network test');return {native:l+' '+w}},nativeStop(){},nativeSpeak(){},studyTranslate:async(t,f,l)=>({native:l+' '+t,roman:''}),detectScan:async()=> 'es',saveNew:t=>{saved=t},setTimeout:()=>0,addEventListener(){},confirm:()=>true,URL,URLSearchParams,window:null});
+context.window=context;vm.runInContext(html.slice(start,end),context);const e=x=>vm.runInContext(x,context);
+(async()=>{
+ assert.equal(e('Object.values(w200Bank).every(b=>b.length===4&&b.every(l=>l.length===50))'),true);
+ assert.equal(e('new Set(w200Bank.en.flat()).size'),200);
+ for(let level=0;level<4;level++){
+  $('w200Level').value=String(level);await e('w200Load()');assert.equal(e('w200.rows.length'),50);assert.equal($('w200Choices').children.length,4);
+  for(let q=0;q<50;q++){
+   const choices=$('w200Choices').children;assert.equal(new Set(choices.map(c=>c.textContent)).size,4);const chosen=choices.find(c=>c.dataset.correct===(q===0?'false':'true'));chosen.onclick();
+   assert.equal(choices.filter(c=>c.classes.has('quizCorrect')).length,1);assert.equal(choices.filter(c=>c.disabled).length,4);
+   if(q===0){assert.match($('w200Feedback').textContent,/Incorrect/);assert(chosen.classes.has('quizWrong'))}else assert.match($('w200Feedback').textContent,/Correct!/);
+   $('w200Next').onclick();
+  }
+  assert.equal(e('w200.score'),49);assert.match($('w200Question').children[0].textContent,/49 \/ 50/);
+ }
+ source.value='es';target.value='en';$('w200Level').value='0';await e('w200Load()');assert.equal(e('w200.order[0].a.native'),'yo');assert.equal(e('w200.order[0].b.native'),'I');
+ target.value='it';fail=true;await e('w200Load()');assert.equal($('w200Retry').hidden,false);fail=false;await e('w200Load(true)');assert.equal(e('w200.rows.filter(r=>r.a&&r.b).length'),50);
+ assert.equal(e('poiData.length'),50);assert.equal(e('poiData.every(p=>p.sub.length>=2&&p.history&&p.food&&p.plan&&p.prep&&p.season)'),true);assert(e('poiLand.length')>100);e('poiWorldDraw()');assert.equal($('poiPins').children.length,50);e('poiChoose(0)');assert.match($('poiName').textContent,/Disneyland/);assert.match(e('poi.qa.at(-1)[1]'),/Lightning Lane/);assert($('poiLocal').children.length>1);
+ target.value='en';source.value='es';$('scanAuto').checked=true;e('lo.from="es";lo.to="en";lo.auto=true;lo.active=true;');await e('loProcess("Hola",lo.epoch)');await e('loProcess("Hola",lo.epoch)');assert.equal(e('lo.lines.length'),1);$('loPause').onclick();await e('loProcess("Adios",lo.epoch)');assert.equal(e('lo.lines.length'),1);$('loPause').onclick();await e('loProcess("Adios",lo.epoch)');assert.equal(e('lo.lines.length'),2);$('loStop').onclick();$('loSave').onclick();assert.match(saved,/Hola\nen Hola/);assert.match(saved,/Adios\nen Adios/);
+ console.log('PASS',p,'200 words: all four levels and feedback, reverse pair, retry; 50 POIs and Disneyland guide; mocked OCR deduplication, pause/resume, stop, bilingual export.');
+})().catch(e=>{console.error(e);process.exit(1)});

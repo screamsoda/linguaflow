@@ -1,4 +1,39 @@
-# LinguaFlow Web 2.5.12 — faster voice playback and expanded translation
+# LinguaFlow Web 2.5.14 — faster voice playback and expanded translation
+
+## New in this release
+
+### Practice: 200 Word Test
+Choose source and destination languages, then Practice → 200 Word Test. Four sections of 50 words move from essentials to advanced vocabulary. Start one section, optionally shuffle the questions, choose among four distinct destination-language answers, and review the immediate right/wrong feedback and highlighted correct answer before pressing Next. Listen to the source and correct answer. Each section has its own score out of 50. English, Spanish, French and German word banks are built in; the other languages use the selected translation engine. Failed entries can be retried; the test requires all 50 translations rather than silently using incomplete questions. Word equivalents are common meanings, not an exhaustive dictionary.
+
+### Practice: Points of Interest
+Select a marker on the 50-place world map, search by name or location, or use the dropdown. The selected attraction has an interactive local map with approximate sub-attraction pins, visitor Q&A, description and history, and Wikimedia Commons free-image lookups with attribution and license links. Translate and listen to each Q&A or the history using the selected language pair. Maps and photos need internet access and availability from OpenStreetMap / Wikimedia. World land geometry: Natural Earth (public domain). Local maps © OpenStreetMap contributors (https://www.openstreetmap.org/copyright). Images are loaded only for the chosen venue and may be unavailable from the source. These are general practice guides, not live booking information, precise navigation or opening hours. For Disneyland see https://disneyland.disney.go.com/lightning-lane-passes/ (the old FastPass program is no longer offered).
+
+### Scan and Translate: continuous text capture
+Choose the OCR script via the source language, the target language, and optionally Auto-detect source language. Auto-detect identifies the language of successfully recognized text; it is not universal script detection. Choose Live scan screen (bottom third for subtitles, or full frame) or Live scan camera. Grant capture permission, point the camera at text or share the desired window/app/screen. Pause and resume without re-requesting permission; Stop releases capture. Save source + translation produces a timestamped text file in source/target/romanization order. Consecutive identical text is suppressed; logs are capped at 3,000 entries per session and the app asks before replacing the transcript. Only recognized text is sent for online translation; images and camera video are processed locally. OCR and translation are successive tasks and therefore have latency; fast-changing subtitles may be missed. Capture-protected video/screen content cannot be read.
+
+**Web:** deploy this whole version (not only index.html) to Render and GitHub Pages, especially the new server endpoint and Python dependency in requirements.txt. Use HTTPS, Chrome or Edge when possible, allow the browser to capture a tab/window/screen or camera. A prerequisite is the Tesseract OCR language-data load (automatic, internet on first use). Browser language identification uses the local browser LanguageDetector if available, the server /api/detect endpoint online, and the existing provider fallback. Short captions may be ambiguous. Screen sharing and document Picture-in-Picture are browser/OS-dependent; Floating captions opens an always-on-top Document Picture-in-Picture window if supported, otherwise a normal popup. It does not inject subtitles on YouTube or bypass protected content. In offline-only mode online detection is not used.
+
+
+## Retained Short Expressions feature
+
+Open **Learn → Short Expressions**.
+All 78 supplied expressions are in order. “Useful short statements” is a
+heading, not an expression. Select the source and destination language using
+the common language bar. English, Spanish, French, German, Hindi and Arabic
+have built-in expressions; other languages use the existing translation
+providers, with successful text cached and retry available. Translations in
+the built-in bank use common conversational wording; gender and formality
+can vary. Romanization is shown only for non-Latin text when available.
+
+Use the Listen button on either side, or choose Destination, Source, or Both
+and press Play all. The current expression is highlighted. Pause/Resume
+preserves the list position; browser and fallback server audio resume in
+place, while Android system speech resumes at the last word range when
+available or repeats just the current expression. Stop resets playback.
+Speed (0.5×, 0.75×, 1×, 1.25×, 1.5×) applies to the next new phrase.
+Play available explicitly skips failed translations if the provider could
+not load the entire lesson. No API key or desktop companion is needed.
+
 
 ## What's new in 2.5.12
 
@@ -43,7 +78,7 @@
    may take considerably longer, especially OPUS archive conversion.
    No API key or browser/phone language pack is required. The weights are
    downloaded only to the server, not included in the source ZIP.
-4. Check https://linguaflow-nx3y.onrender.com/api/health for version 2.5.12.
+4. Check https://linguaflow-nx3y.onrender.com/api/health for version 2.5.14.
    Then reload https://screamsoda.github.io/linguaflow/ with Ctrl+Shift+R.
    The GitHub and Render versions must both be current.
 
