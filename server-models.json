@@ -1,6 +1,38 @@
 {
   "source": "https://data.argosopentech.com/argospm/v1/",
   "models": {
+    "ar>en": {
+      "file": "translate-ar_en-1_0.argosmodel",
+      "estimatedMiB": 78
+    },
+    "az>en": {
+      "file": "translate-az_en-1_5.argosmodel",
+      "estimatedMiB": 115
+    },
+    "bg>en": {
+      "file": "translate-bg_en-1_9.argosmodel",
+      "estimatedMiB": 69
+    },
+    "bn>en": {
+      "file": "translate-bn_en-1_9.argosmodel",
+      "estimatedMiB": 67
+    },
+    "ca>en": {
+      "file": "translate-ca_en-1_7.argosmodel",
+      "estimatedMiB": 72
+    },
+    "cs>en": {
+      "file": "translate-cs_en-1_9_6.argosmodel",
+      "estimatedMiB": 68
+    },
+    "da>en": {
+      "file": "translate-da_en-1_9.argosmodel",
+      "estimatedMiB": 66
+    },
+    "de>en": {
+      "file": "translate-de_en-1_0.argosmodel",
+      "estimatedMiB": 83
+    },
     "el>en": {
       "file": "translate-el_en-1_9.argosmodel",
       "estimatedMiB": 69
@@ -108,6 +140,12 @@
     "en>lv": {
       "file": "translate-en_lv-1_9.argosmodel",
       "estimatedMiB": 65
+    },
+    "en>mr": {
+      "kind": "opus",
+      "file": "opus-en_mr-2019-12-18.zip",
+      "url": "https://object.pouta.csc.fi/OPUS-MT-models/en-mr/opus-2019-12-18.zip",
+      "estimatedMiB": 300
     },
     "en>ms": {
       "file": "translate-en_ms-1_9.argosmodel",
@@ -237,6 +275,18 @@
       "file": "translate-hu_en-1_9.argosmodel",
       "estimatedMiB": 68
     },
+    "id>en": {
+      "file": "translate-id_en-1_9.argosmodel",
+      "estimatedMiB": 65
+    },
+    "it>en": {
+      "file": "translate-it_en-1_0.argosmodel",
+      "estimatedMiB": 83
+    },
+    "ja>en": {
+      "file": "translate-ja_en-1_1.argosmodel",
+      "estimatedMiB": 112
+    },
     "ko>en": {
       "file": "translate-ko_en-1_1.argosmodel",
       "estimatedMiB": 113
@@ -248,6 +298,12 @@
     "lv>en": {
       "file": "translate-lv_en-1_9.argosmodel",
       "estimatedMiB": 68
+    },
+    "mr>en": {
+      "kind": "opus",
+      "file": "opus-mr_en-2019-12-18.zip",
+      "url": "https://object.pouta.csc.fi/OPUS-MT-models/mr-en/opus-2019-12-18.zip",
+      "estimatedMiB": 300
     },
     "ms>en": {
       "file": "translate-ms_en-1_9.argosmodel",
@@ -332,50 +388,6 @@
     "zt>en": {
       "file": "translate-zt_en-1_9.argosmodel",
       "estimatedMiB": 71
-    },
-    "ar>en": {
-      "file": "translate-ar_en-1_0.argosmodel",
-      "estimatedMiB": 78
-    },
-    "az>en": {
-      "file": "translate-az_en-1_5.argosmodel",
-      "estimatedMiB": 115
-    },
-    "bg>en": {
-      "file": "translate-bg_en-1_9.argosmodel",
-      "estimatedMiB": 69
-    },
-    "bn>en": {
-      "file": "translate-bn_en-1_9.argosmodel",
-      "estimatedMiB": 67
-    },
-    "ca>en": {
-      "file": "translate-ca_en-1_7.argosmodel",
-      "estimatedMiB": 72
-    },
-    "cs>en": {
-      "file": "translate-cs_en-1_9_6.argosmodel",
-      "estimatedMiB": 68
-    },
-    "da>en": {
-      "file": "translate-da_en-1_9.argosmodel",
-      "estimatedMiB": 66
-    },
-    "de>en": {
-      "file": "translate-de_en-1_0.argosmodel",
-      "estimatedMiB": 83
-    },
-    "id>en": {
-      "file": "translate-id_en-1_9.argosmodel",
-      "estimatedMiB": 65
-    },
-    "it>en": {
-      "file": "translate-it_en-1_0.argosmodel",
-      "estimatedMiB": 83
-    },
-    "ja>en": {
-      "file": "translate-ja_en-1_1.argosmodel",
-      "estimatedMiB": 112
     }
   }
 }

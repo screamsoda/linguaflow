@@ -28,17 +28,19 @@ class Tests(unittest.TestCase):
         return self.request('/api/online',{'text':q,'source':f,'target':t,**kw})
     def test_health_diagnostics_and_cors(self):
         status,obj,_=self.request('/api/health')
-        self.assertEqual((status,obj['version']),(200,'2.5.7'))
+        self.assertEqual((status,obj['version']),(200,'2.5.8'))
         self.assertEqual(self.request('/api/diagnostics')[1]['serverEngine']['directDirections'],len(m.MANIFEST))
         self.assertEqual(self.request('/api/online',method='OPTIONS')[0],204)
         self.assertEqual(self.request('/api/online',method='OPTIONS',origin='https://other.example')[0],403)
     def test_online_independent_of_provider(self):
         with patch.object(m,'translate',return_value='El perro está durmiendo.') as infer,patch.object(server,'build_opener',side_effect=AssertionError('External provider should not run')):
             a=self.online();b=self.online();c=self.online(diagnostic=True)
-            self.assertEqual(a[1]['engine'],'LinguaFlow server (Argos)')
+            self.assertEqual(a[1]['engine'],'LinguaFlow server (CTranslate2)')
             self.assertEqual(a[1]['translation'],'El perro está durmiendo.')
             self.assertEqual(a[2]['Access-Control-Allow-Origin'],'https://screamsoda.github.io')
             self.assertTrue(b[1]['cached'])
+            self.assertEqual(b[1]['serverMs'],0)
+            self.assertGreaterEqual(a[1]['serverMs'],0)
             self.assertEqual(c[0],200)
             self.assertEqual(infer.call_count,2)
     def test_prepare_busy_unsupported(self):
@@ -67,6 +69,9 @@ class ModelTests(unittest.TestCase):
         self.assertEqual(m.route('fr','de'),[('fr','en'),('en','de')])
         self.assertEqual(m.route('en','zh-TW'),[('en','zt')])
         self.assertEqual(m.route('tl','en'),[('tl','en')])
+        self.assertEqual(m.route('en','mr'),[('en','mr')])
+        self.assertEqual(m.route('mr','en'),[('mr','en')])
+        self.assertEqual(m.route('hi','mr'),[('hi','en'),('en','mr')])
         with self.assertRaises(m.ModelError):m.route('as','en')
     def make_zip(self,p,unsafe=False):
         with zipfile.ZipFile(p,'w') as z:
@@ -89,12 +94,44 @@ class ModelTests(unittest.TestCase):
     def test_translation_batch(self):
         tr=MagicMock();tr.translate_batch.return_value=[MagicMock(hypotheses=[['hola','mundo']])]
         sp=MagicMock();sp.encode.return_value=['hello','world'];sp.decode.return_value='hola mundo'
-        with patch.object(m,'_load',return_value=(tr,sp,'')),patch.object(m,'ensure_route',return_value=[('en','es')]):
+        with patch.object(m,'_load',return_value=(tr,sp,sp,'')),patch.object(m,'ensure_route',return_value=[('en','es')]):
             self.assertEqual(m.translate('hello world','en','es'),'hola mundo')
             self.assertEqual(tr.translate_batch.call_args.args[0],[['hello','world']])
+    def test_mr_separate_tokenizers_and_batching(self):
+        tr=MagicMock()
+        tr.translate_batch.return_value=[MagicMock(hypotheses=[['नमस्कार']]),MagicMock(hypotheses=[['मित्र']])]
+        src=MagicMock();src.encode.side_effect=[['hello'],['friend']]
+        target=MagicMock();target.decode.side_effect=['नमस्कार','मित्र']
+        with patch.object(m,'_load',return_value=(tr,src,target,'')):
+            self.assertEqual(m._translate_direction('Hello.\nFriend.','en','mr'),'नमस्कार\nमित्र')
+        self.assertEqual(tr.translate_batch.call_count,1)
+        self.assertEqual(tr.translate_batch.call_args.args[0],[['hello'],['friend']])
+        self.assertEqual(tr.translate_batch.call_args.kwargs['beam_size'],m.BEAM_SIZE)
+        self.assertEqual(src.decode.call_count,0)
+        self.assertEqual(target.decode.call_count,2)
+    def test_opus_extract(self):
+        with tempfile.TemporaryDirectory() as td:
+            p=Path(td);a=p/'opus.zip'
+            def build(reference,unsafe=False):
+                with zipfile.ZipFile(a,'w') as z:
+                    z.writestr('pair/decoder.yml','models: ['+reference+']\nvocabs: [vocab.yml, vocab.yml]\n')
+                    for n in ('source.spm','target.spm','weights.npz','vocab.yml'):
+                        z.writestr('pair/'+n,'data')
+                    if unsafe:z.writestr('../escape.txt','bad')
+            build('./weights.npz')
+            m.extract_opus(a,p/'ok')
+            self.assertTrue((p/'ok/source.spm').is_file())
+            build('../weights.npz')
+            with self.assertRaises(m.ModelError):m.extract_opus(a,p/'invalid')
+            build('weights.npz',True)
+            with self.assertRaises(m.ModelError):m.extract_opus(a,p/'unsafe')
+            self.assertFalse((p/'escape.txt').exists())
     def test_model_urls(self):
         f=m.MANIFEST['en>es']['file']
         self.assertTrue(m.permitted_url(m.PRIMARY+f,f))
         self.assertFalse(m.permitted_url('https://evil.example/'+f,f))
         self.assertFalse(m.permitted_url(m.PRIMARY+f+'?x=1',f))
+        opus=m.MANIFEST['en>mr'];self.assertTrue(m.permitted_url(opus['url'],opus['file']))
+        self.assertFalse(m.permitted_url(opus['url'].replace('en-mr','en-fr'),opus['file']))
+        self.assertFalse(m.permitted_url(opus['url']+'?x=1',opus['file']))
 if __name__=='__main__':unittest.main()

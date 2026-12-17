@@ -1,4 +1,4 @@
-"""Independent server-side text translation, using official Argos model packages.
+"""Independent server-side text translation, using official Argos and OPUS-MT model packages.
 
 Only fixed, reviewed model archive names from server-models.json may be downloaded.
 The browser never receives model files. There is no remote inference API or key.
@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 from urllib.request import Request, build_opener, HTTPRedirectHandler
 from concurrent.futures import ThreadPoolExecutor
 from threading import Lock
-import argparse, gc, importlib.util, json, os, re, shutil, stat, tempfile, time, zipfile
+import argparse, gc, importlib.util, json, os, re, shutil, stat, tempfile, time, zipfile, subprocess, sys
 
 ROOT = Path(__file__).resolve().parent
 MODEL_ROOT = Path(os.getenv("LF_MODEL_DIR", str(ROOT / ".lf-server-models"))).resolve()
@@ -16,7 +16,11 @@ MANIFEST = json.loads((ROOT / "server-models.json").read_text(encoding="utf-8"))
 PRIMARY = "https://data.argosopentech.com/argospm/v1/"
 SECONDARY = "https://argos-net.com/v1/"
 MODEL_NAME = re.compile(r"translate-[a-z]{2,3}_[a-z]{2,3}-[0-9_]+\.argosmodel\Z")
-CORE = (("en", "es"), ("es", "en"))
+CORE = (("en", "es"), ("es", "en"), ("en", "hi"), ("hi", "en"), ("en", "mr"), ("mr", "en"))
+OPUS_MAX_ARCHIVE = 400 * 1024**2
+OPUS_MAX_UNPACKED = 650 * 1024**2
+OPUS_MAX_CONVERTED = 300 * 1024**2
+BEAM_SIZE = 2 if os.getenv("LF_BEAM_SIZE") == "2" else 1
 MAX_ARCHIVE = 180 * 1024**2
 MAX_UNPACKED = 300 * 1024**2
 MAX_DISK = 2 * 1024**3
@@ -57,13 +61,17 @@ def route(f,t):
     raise ModelError("Server model does not cover this language direction", "unsupported")
 
 def installed_path(f,t):
-    return MODEL_ROOT / MANIFEST[key(f,t)]["file"].removesuffix(".argosmodel")
+    return MODEL_ROOT / MANIFEST[key(f,t)]["file"].removesuffix(".argosmodel").removesuffix(".zip")
 
 def installed(f,t):
     p=installed_path(f,t)
-    return (p/"metadata.json").is_file() and (p/"sentencepiece.model").is_file() and (p/"model"/"model.bin").is_file()
+    tokenizers=("source.spm","target.spm") if MANIFEST[key(f,t)].get("kind")=="opus" else ("sentencepiece.model",)
+    return (p/"metadata.json").is_file() and all((p/x).is_file() for x in tokenizers) and (p/"model"/"model.bin").is_file()
 
 def permitted_url(url, filename):
+    if any(v.get("kind")=="opus" and v["file"]==filename and v["url"]==url for v in MANIFEST.values()):
+        return True
+    if not MODEL_NAME.fullmatch(filename): return False
     u=urlsplit(url)
     return u.scheme=="https" and not u.query and not u.fragment and (
         (u.netloc=="data.argosopentech.com" and u.path=="/argospm/v1/"+filename) or
@@ -80,13 +88,13 @@ class ModelRedirect(HTTPRedirectHandler):
 def disk_bytes():
     return sum(p.stat().st_size for p in MODEL_ROOT.rglob("*") if p.is_file())
 
-def transfer(url, dest, filename):
-    if not MODEL_NAME.fullmatch(filename) or not permitted_url(url, filename):
+def transfer(url, dest, filename, max_archive=MAX_ARCHIVE):
+    if not permitted_url(url, filename):
         raise ModelError("Model URL is not allowlisted")
     started=time.monotonic()
-    with build_opener(ModelRedirect(filename)).open(Request(url,headers={"User-Agent":"LinguaFlow/2.5.7"}), timeout=30) as resp:
+    with build_opener(ModelRedirect(filename)).open(Request(url,headers={"User-Agent":"LinguaFlow/2.5.8"}), timeout=30) as resp:
         length=resp.headers.get("Content-Length")
-        if length and int(length)>MAX_ARCHIVE:
+        if length and int(length)>max_archive:
             raise ModelError("Model exceeds the cloud server's package size limit")
         total=0
         with dest.open("wb") as out:
@@ -94,7 +102,7 @@ def transfer(url, dest, filename):
                 chunk=resp.read(256*1024)
                 if not chunk: break
                 total+=len(chunk)
-                if total>MAX_ARCHIVE or time.monotonic()-started>180:
+                if total>max_archive or time.monotonic()-started>300:
                     raise ModelError("Model download exceeded the size or time limit")
                 out.write(chunk)
     if not zipfile.is_zipfile(dest):
@@ -138,10 +146,78 @@ def extract_model(archive, dest, f,t):
     if data.get("from_code")!=f or data.get("to_code")!=t or data.get("type","translate")!="translate":
         raise ModelError("Downloaded package language metadata did not match the requested pair")
 
+def extract_opus(archive,dest):
+    """Extract fixed model data and validate the decoder's local file references."""
+    dest.mkdir()
+    with zipfile.ZipFile(archive) as z:
+        entries=z.infolist()
+        roots=[PurePosixPath(x.filename).parent for x in entries if PurePosixPath(x.filename).name=="decoder.yml"]
+        if len(roots)!=1: raise ModelError("OPUS archive must contain one decoder.yml")
+        parent=roots[0]; seen=set(); total=0
+        for info in entries:
+            path=PurePosixPath(info.filename)
+            if path.is_absolute() or ".." in path.parts or "\\" in info.filename or stat.S_ISLNK(info.external_attr>>16):
+                raise ModelError("Unsafe OPUS archive member")
+            if info.is_dir(): continue
+            try: rel=path.relative_to(parent)
+            except ValueError: continue
+            if len(rel.parts)!=1 or not re.fullmatch(r"[a-zA-Z0-9_.-]+",rel.name): continue
+            if rel.suffix not in (".npz",".yml",".yaml",".spm",".txt",".json",".md") and rel.name!="LICENSE": continue
+            if rel.name in seen: raise ModelError("Duplicate OPUS archive member")
+            seen.add(rel.name); total+=info.file_size
+            if total>OPUS_MAX_UNPACKED: raise ModelError("OPUS archive exceeds unpacked size limit")
+            with z.open(info) as src,(dest/rel.name).open("wb") as out:
+                shutil.copyfileobj(src,out,256*1024)
+    if not {"decoder.yml","source.spm","target.spm"}.issubset(seen):
+        raise ModelError("OPUS package is missing its decoder or tokenizers")
+    import yaml
+    config=yaml.safe_load((dest/"decoder.yml").read_text(encoding="utf-8"))
+    models=config.get("models",[]); vocabs=config.get("vocabs",[])
+    if len(models)!=1 or len(vocabs) not in (1,2): raise ModelError("Unexpected OPUS decoder configuration")
+    def local_name(name):
+        if not isinstance(name,str): raise ModelError("Invalid OPUS model reference")
+        p=PurePosixPath(name)
+        if p.is_absolute() or ".." in p.parts or len(p.parts)!=1 or p.name not in seen:
+            raise ModelError("Unsafe or missing OPUS decoder reference")
+        return p.name
+    config["models"]=[local_name(x) for x in models]
+    config["vocabs"]=[local_name(x) for x in vocabs]
+    (dest/"decoder.yml").write_text(yaml.safe_dump(config),encoding="utf-8")
+
+def prepare_opus(f,t,entry):
+    # Conversion occurs on the server during deployment, in an isolated child
+    # process so its large temporary float32 weights are released immediately.
+    if disk_bytes()+OPUS_MAX_ARCHIVE+OPUS_MAX_UNPACKED+OPUS_MAX_CONVERTED>MAX_DISK:
+        raise ModelError("Not enough free server model cache space for OPUS conversion")
+    with tempfile.TemporaryDirectory(prefix="opus-",dir=MODEL_ROOT) as root:
+        root=Path(root); archive=root/"model.zip"; original=root/"original"; target=root/"contents"
+        print("Preparing official OPUS-MT server model",f,"→",t,flush=True)
+        transfer(entry["url"],archive,entry["file"],OPUS_MAX_ARCHIVE)
+        extract_opus(archive,original); archive.unlink()
+        target.mkdir()
+        subprocess.run([sys.executable,"-c",
+          "import sys; from ctranslate2.converters import OpusMTConverter; OpusMTConverter(sys.argv[1]).convert(sys.argv[2], quantization='int8')",
+          str(original),str(target/"model")],check=True,timeout=600)
+        if not (target/"model"/"model.bin").is_file():
+            raise ModelError("OPUS conversion did not produce an inference model")
+        for name in ("source.spm","target.spm","LICENSE","LICENSE.txt","README.md"):
+            if (original/name).is_file(): shutil.copy2(original/name,target/name)
+        (target/"metadata.json").write_text(json.dumps({"from_code":f,"to_code":t,"kind":"opus","license":"Apache-2.0","source":entry["url"]}),encoding="utf-8")
+        if sum(x.stat().st_size for x in target.rglob("*") if x.is_file())>OPUS_MAX_CONVERTED:
+            raise ModelError("Converted OPUS model is too large")
+        dest=installed_path(f,t)
+        if dest.exists(): shutil.rmtree(dest)
+        target.rename(dest)
+        print("Server model installed:",entry["file"],flush=True)
+
 def prepare(f,t):
     if installed(f,t): return
     MODEL_ROOT.mkdir(parents=True,exist_ok=True)
-    filename=MANIFEST[key(f,t)]["file"]
+    entry=MANIFEST[key(f,t)]
+    if entry.get("kind")=="opus":
+        prepare_opus(f,t,entry)
+        return
+    filename=entry["file"]
     if not MODEL_NAME.fullmatch(filename):
         raise ModelError("Unrecognized model filename")
     # Account for temporary archive plus unpacked model. No unbounded disk growth.
@@ -177,7 +253,7 @@ def _download(f,t):
 
 def ensure_route(f,t):
     if not deps_ready():
-        raise ModelError("Server translation dependencies are missing. Update Render's Build Command using the 2.5.7 README.")
+        raise ModelError("Server translation dependencies are missing. Update Render's Build Command using the 2.5.8 README.")
     pairs=route(f,t)
     missing=[(a,b) for a,b in pairs if not installed(a,b)]
     if not missing: return pairs
@@ -196,6 +272,7 @@ def _load(f,t):
     global ACTIVE
     k=key(f,t)
     if ACTIVE and ACTIVE[0]==k: return ACTIVE[1:]
+    started=time.perf_counter()
     # Free old model before loading a new one for the small Render instance.
     if ACTIVE:
         try: ACTIVE[1].unload_model()
@@ -206,12 +283,15 @@ def _load(f,t):
     import sentencepiece
     path=installed_path(f,t)
     meta=json.loads((path/"metadata.json").read_text(encoding="utf-8"))
-    sp=sentencepiece.SentencePieceProcessor(model_file=str(path/"sentencepiece.model"))
+    opus=MANIFEST[k].get("kind")=="opus"
+    sp=sentencepiece.SentencePieceProcessor(model_file=str(path/("source.spm" if opus else "sentencepiece.model")))
+    target_sp=sentencepiece.SentencePieceProcessor(model_file=str(path/"target.spm")) if opus else sp
     tr=ctranslate2.Translator(str(path/"model"),device="cpu",compute_type="int8",
                               inter_threads=1,intra_threads=1)
     prefix=meta.get("target_prefix") or ""
-    ACTIVE=(k,tr,sp,prefix)
-    return tr,sp,prefix
+    ACTIVE=(k,tr,sp,target_sp,prefix)
+    print("Server model loaded:",k,round(time.perf_counter()-started,2),"s",flush=True)
+    return tr,sp,target_sp,prefix
 
 def _segments(line):
     # Preserve sentence boundaries and split long unpunctuated input.
@@ -224,25 +304,28 @@ def _segments(line):
         if rest: yield rest
 
 def _translate_direction(text,f,t):
-    tr,sp,prefix=_load(f,t)
-    lines=[]
-    for line in text.split("\n"):
-        result=[]
+    tr,sp,target_sp,prefix=_load(f,t)
+    lines=[[] for _ in text.split("\n")]
+    batch=[]; indices=[]
+    def flush():
+        if not batch:return
+        opts={"beam_size":BEAM_SIZE,"max_decoding_length":384,"replace_unknowns":True,"max_batch_size":4}
+        if prefix: opts["target_prefix"]=[[prefix] for _ in batch]
+        for i,result in zip(indices,tr.translate_batch(list(batch),**opts)):
+            hyp=result.hypotheses[0]
+            if prefix and hyp and hyp[0]==prefix: hyp=hyp[1:]
+            out=target_sp.decode(hyp).strip()
+            if not out: raise ModelError("Server model produced an empty translation")
+            lines[i].append(out)
+        batch.clear();indices.clear()
+    for i,line in enumerate(text.split("\n")):
         for chunk in _segments(line):
             tokens=sp.encode(chunk,out_type=str)
-            if not tokens: continue
-            # Further split token-heavy writing systems without silently truncating.
-            for i in range(0,len(tokens),200):
-                part=tokens[i:i+200]
-                opts={"beam_size":2,"max_decoding_length":384,"replace_unknowns":True}
-                if prefix: opts["target_prefix"]=[[prefix]]
-                hyp=tr.translate_batch([part],**opts)[0].hypotheses[0]
-                if prefix and hyp and hyp[0]==prefix: hyp=hyp[1:]
-                out=sp.decode(hyp).strip()
-                if not out: raise ModelError("Server model produced an empty translation")
-                result.append(out)
-        lines.append(" ".join(result))
-    return "\n".join(lines).strip()
+            for j in range(0,len(tokens),200):
+                batch.append(tokens[j:j+200]);indices.append(i)
+                if len(batch)>=4:flush()
+    flush()
+    return "\n".join(" ".join(parts) for parts in lines).strip()
 
 def translate(text,f,t):
     pairs=ensure_route(f,t)
@@ -260,7 +343,9 @@ def status():
         pending=list(PENDING)
     installed_list=[k for k in MANIFEST if installed(*k.split(">"))]
     return {
-        "engine":"LinguaFlow server (Argos/CTranslate2)",
+        "engine":"LinguaFlow server (Argos/OPUS-MT/CTranslate2)",
+        "activeDirection":ACTIVE[0] if ACTIVE else None,
+        "beamSize":BEAM_SIZE,
         "dependenciesAvailable":deps_ready(),
         "coreInstalled":all(installed(*pair) for pair in CORE),
         "buildVerified":(MODEL_ROOT/"bootstrap-verified.json").is_file(),
@@ -278,7 +363,11 @@ def bootstrap():
     for a,b in CORE: prepare(a,b)
     tests=[
         ("The dog is sleeping.","en","es",r"(?i)\bperro\b"),
-        ("El perro está durmiendo.","es","en",r"(?i)\bdog\b")
+        ("El perro está durmiendo.","es","en",r"(?i)\bdog\b"),
+        ("The dog is sleeping.","en","hi",r"[\u0900-\u097f]"),
+        ("मैं घर जा रहा हूँ।","hi","en",r"(?i)\b(home|house)\b"),
+        ("The dog is sleeping.","en","mr",r"[\u0900-\u097f]"),
+        ("मी घरी जात आहे.","mr","en",r"(?i)\b(home|house)\b")
     ]
     results=[]
     for phrase,f,t,pattern in tests:

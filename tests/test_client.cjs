@@ -18,7 +18,7 @@ const ctx=vm.createContext({
      if(mode==='wait'&&waitCount++===0)return response(202,{code:'preparing',error:'preparing'});
      if(mode==='unsupported')return response(422,{code:'unsupported',error:'No server model'});
      if(mode==='fail')return response(503,{code:'unavailable',error:'Server unavailable'});
-     return response(200,{translation:data.source==='en'?'El perro está durmiendo.':'The dog is sleeping.',engine:'LinguaFlow server (Argos)'});
+     return response(200,{translation:data.source==='en'?'El perro está durmiendo.':'The dog is sleeping.',engine:'LinguaFlow server (CTranslate2)',serverMs:124});
    }
    if(mode==='unsupported')return response(200,[[['Translated externally','text']]]);
    return response(429,{error:'Provider rate limited',retryAfter:900});
@@ -32,12 +32,12 @@ const run=q=>vm.runInContext(q,ctx);
  assert.equal(run('backendBase()'),'https://linguaflow-nx3y.onrender.com');
  assert.equal(run('translationMode'),'online');
  const r=await run("providerTranslation('The dog is sleeping.','en','es')");
- assert.equal(r.native,'El perro está durmiendo.');
+ assert.equal(r.native,'El perro está durmiendo.');assert.equal(r.serverMs,124);assert.ok(r.elapsedMs>=0);
  assert.equal(calls.length,1);assert.equal(new URL(calls[0].url).pathname,'/api/online');
  assert.equal(calls[0].opts.method,'POST');assert.equal(localCalls,0);
  // Automatic uses online first even if a local pack was previously prepared.
  run("translationMode='auto'");
- assert.equal((await run("providerTranslation('The train is late.','en','es')")).engine,'LinguaFlow server (Argos)');
+ assert.equal((await run("providerTranslation('The train is late.','en','es')")).engine,'LinguaFlow server (CTranslate2)');
  assert.equal(localCalls,0);
  run("resetTranslationCache();translationMode='online'");mode='wait';waitCount=0;
  assert.equal((await run("providerTranslation('Another phrase.','en','es')")).native,'El perro está durmiendo.');
@@ -56,5 +56,10 @@ const run=q=>vm.runInContext(q,ctx);
  run("translationMode='offline'");
  assert.equal((await run("providerTranslation('Another phrase','en','es')")).engine,'Local');
  assert.equal(calls.length,before);
+ // Local Devanagari fallback must not require a provider request.
+ vm.runInContext(html.slice(html.indexOf('function devanagariRoman('),html.indexOf('async function getRomanization(')),ctx);
+ assert.equal(run("devanagariRoman('नमस्कार')"),'namaskāra');
+ assert.equal(run("devanagariRoman('मी घरी जात आहे.')"),'mī gharī jāta āhe.');
+ assert.equal(run("devanagariRoman('कृपया १२')"),'kṛpayā 12');
  console.log('PASS online-first, no-pack online, server preparation polling, direct diagnostic, fallback, offline isolation and default GitHub backend.');
 })().catch(e=>{console.error(e);process.exitCode=1});

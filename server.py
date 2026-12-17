@@ -9,7 +9,7 @@ from collections import OrderedDict
 from email.utils import parsedate_to_datetime
 import json, os, time, webbrowser, threading
 
-VERSION = '2.5.7'
+VERSION = '2.5.8'
 import server_models
 ALLOWED = {('translate.googleapis.com', '/translate_a/single'),
            ('translate.google.com', '/translate_a/single'),
@@ -135,12 +135,15 @@ class Handler(SimpleHTTPRequestHandler):
                 elif cached:
                     del MODEL_CACHE[cache_key];cached=None
             if cached:
-                return self.reply(200,dict(cached[1],cached=True))
+                return self.reply(200,dict(cached[1],cached=True,serverMs=0))
         if not MODEL_SLOTS.acquire(blocking=False):
             return self.reply(503,{'error':'Server translation is busy','code':'busy'},2)
         try:
+            start=time.perf_counter()
             value=server_models.translate(text,f,t)
-            result={'translation':value,'engine':'LinguaFlow server (Argos)','source':f,'target':t}
+            elapsed=round((time.perf_counter()-start)*1000)
+            print('Online translation:',f,'→',t,elapsed,'ms',flush=True)
+            result={'translation':value,'engine':'LinguaFlow server (CTranslate2)','source':f,'target':t,'serverMs':elapsed}
             if not bypass and len(text)<2000:
                 with LOCK:
                     MODEL_CACHE[cache_key]=(time.monotonic(),result)
