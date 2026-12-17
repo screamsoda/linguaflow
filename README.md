@@ -1,10 +1,10 @@
-# LinguaFlow Web 2.5.9 — speech, script and translation reliability
+# LinguaFlow Web 2.5.10 — natural neural speech
 
 ## Upgrade existing Render/GitHub deployment
 
 Extract the ZIP and upload ALL files inside, replacing older files in the root
-of screamsoda/linguaflow. The new files speech-playback.js, speech_synth.py,
-romanize_server.py, app-languages.json and updated requirements.txt are required.
+of screamsoda/linguaflow. The new neural_speech.py and updated server.py, server_models.py,
+speech-playback.js, index.html, sw.js, requirements.txt and other files are required.
 Keep the existing Render configuration:
 
 - PYTHON_VERSION=3.12.11
@@ -19,36 +19,57 @@ pre-provisions 14 physical directions, including Spanish, Hindi, Marathi,
 Assamese, Bulgarian, Bengali and Simplified Chinese, in both directions.
 Traditional Chinese uses the same Chinese model with OpenCC script
 conversion. Build logs test both Chinese forms and other preinstalled pairs.
-The build also checks all 79 voice identifiers, synthesizes actual WAV
-audio for Marathi, Assamese, Bengali, Bulgarian and both Chinese choices,
-and checks Chinese and Indic romanization. A failed smoke check stops
-deployment rather than falsely declaring a working engine. The existing
-live deployment remains if Render rejects the build. Allow several minutes
-or longer for model installation and testing.
+The build retains 2.5.9's translation checks, basic speech checks and
+romanization checks. Then it downloads the five pinned neural voice packages
+(roughly 470 MB total) and checks real non-silent WAV synthesis for each.
+These downloads are **on Render**, not your PC or phone. No keys are required.
+Each voice has its own test and status; an optional neural voice failure is
+logged as a warning and will not break the working translation deployment.
+Check Render build logs for PASS neural speech for mr, as, bn, bg and tl,
+or WARNING for a failure. Build time may be longer. Do not upload model
+weight files to GitHub.
 
 Once live, verify https://linguaflow-nx3y.onrender.com/api/health returns
-version 2.5.9, then hard-refresh https://screamsoda.github.io/linguaflow/
+version 2.5.10, then hard-refresh https://screamsoda.github.io/linguaflow/
 (Ctrl+Shift+R). Settings → Translation settings → Online only requires no
-browser language packs or API keys. Test connection, then optionally run
-Test online translation. The expanded test switches among multiple models
-and may take time. Check all language capabilities shows the status of every
-language, including the actual server's available voice list. It is a
-capability audit, not proof of translation quality for every language.
+browser language packs or API keys. Under Speech playback, keep Voice
+preference at Natural / automatic. Make sure Require on-device speech and
+local playback voices is unchecked. Click Check natural voice status;
+the five models should each show Ready if the build succeeded. Select each
+language and click Listen to sample; the button toggles stop. The app displays
+the voice engine in use. Try translating a fresh sentence and Listen or
+Translate & Speak. No extra Build Command or environment variable is needed.
+
+If a browser reports Unknown endpoint, the updated client checks the Render
+version and tries /api/tts as an alternate endpoint only on the current
+backend. Both endpoints return actual waveform bytes and the engine name.
+Deploy the new server and web files together. If an old cached page remains,
+refresh after GitHub Pages and Render both finish. The speech capability
+endpoint is https://linguaflow-nx3y.onrender.com/api/speech (GET).
 
 ## Changes
 
-- Shared browser speech player checks for a matching installed voice,
-  rather than using an arbitrary default-language voice. It detects browser
-  errors and suspiciously immediate completion, then requests WAV
-  synthesized with eSpeak NG on the independent server. Server voices
-  sound robotic compared with neural/system voices; not all languages have
-  a matching voice. No external TTS service/API key is needed. Online
-  text is sent to Render for synthesis; offline/strict local mode never
-  calls the server speech endpoint.
-- Main Listen toggles start/stop; Stop playback cancels the active
-  utterance/audio and outstanding voice requests. Shared speaker works
-  with lessons, conversations, live captions, scan reading, etc. Scan
-  pause/resume genuinely pauses/resumes the active local or server WAV.
+- Neural MMS voices for Assamese, Bengali and Marathi (native-script
+  tokenization), and Piper for Bulgarian and Tagalog. In Natural / automatic
+  mode the five use these server voices even if a basic local voice exists;
+  other languages retain matching browser-voice-first playback. Natural
+  voice failures are explicit, not silently replaced with robotic eSpeak.
+  System voice only and Basic server voice are opt-in alternatives.
+- Tagalog uses an experimental Filipino audiobook voice based on Indonesian
+  phonemization, so some pronunciation, especially mixed Tagalog/English,
+  may be imperfect. MMS is trained on particular speech corpora and quality
+  varies. Native-speaker listening tests are still needed.
+- Natural voices run in isolated CPU processes one at a time; idle translation
+  models are released before neural synthesis, and short repeat audio is
+  cached in a bounded in-memory cache. Long passages play in small chunks.
+  This protects memory but can require reloading translation models; Render's
+  free 512 MB RAM/limited CPU can still be too small or slow. If logs show
+  exit -9, memory exhaustion, or timeouts, use a matching system voice or
+  a larger server, rather than assuming natural speech is working.
+- Shared Listen/Stop, pause/resume and speed controls are retained. Neural
+  audio gets the requested playback speed in the browser with pitch preservation.
+  Offline or strict local speech mode never contacts the speech server.
+  Online speech sends text to your Render service, not to a hosted TTS API.
 - Pinyin with tones using pypinyin for both Chinese forms. Server includes
   romanization with translation responses and offers /api/romanize for
   source text or preexisting lessons. Bengali/Assamese get approximate
@@ -87,8 +108,8 @@ The capability check reports installed models, models to prepare on first
 use and external-fallback-only routes, in each direction. Pivoting via
 English can lower quality. One active model is retained in memory; disk
 use is bounded at 4 GiB. Speech recognition still depends on the browser;
-eSpeak is synthesis only and does not add Assamese recognition. The voice
-audit shows actual available identifiers; missing voices cannot be promised.
+Neither eSpeak nor neural synthesis adds Assamese speech recognition. The voice
+audit shows separate verified neural and basic voice availability.
 Cold starts, downloads and limited free CPU may still take many seconds.
 A faster host or local server is required for reliably low latency.
 
@@ -99,11 +120,12 @@ Local regression checks use mocked external/native model dependencies:
     node tests/test_client.cjs
     node tests/test_speech.cjs
 
-Deployment smoke checks perform real neural model inference and WAV
-synthesis. These were not run here because the development environment
-cannot access native model dependencies or remote weights. Local regression
-and syntax checks passed; actual Render CPU/memory, audio and translation
-semantics are pending deployment/device verification. A script check alone
+Deployment smoke checks perform real translation inference and basic and
+neural WAV synthesis. The new weights/native speech engines were not accessible
+in the development environment. 21 Python unit/HTTP tests, both JavaScript
+regression suites, and inline script syntax checks passed. Actual Render
+CPU/memory, pronunciation, audio playback and translation semantics are pending
+deployment/device verification. A script check alone
 does not establish correct translation.
 
 For optional Windows local operation (not needed for Render), run
@@ -131,3 +153,24 @@ onto your computer. Browser OCR and other learning features remain.
 - pypinyin: https://pypi.org/project/pypinyin/
 - AnyAscii: https://pypi.org/project/anyascii/
 - pykakasi: https://pypi.org/project/pykakasi/
+
+### New voice source and license notices (personal/noncommercial use)
+
+- Meta MMS-TTS, ONNX exports by naklitechie: Assamese (asm), Bengali (ben),
+  Marathi (mar). CC BY-NC 4.0; upstream models and attribution:
+  https://huggingface.co/facebook/mms-tts-asm
+  https://huggingface.co/facebook/mms-tts-ben
+  https://huggingface.co/facebook/mms-tts-mar
+  https://huggingface.co/naklitechie/mms-tts-as-ONNX
+  https://huggingface.co/naklitechie/mms-tts-bn-ONNX
+  https://huggingface.co/naklitechie/mms-tts-mr-ONNX
+- Piper Bulgarian Dimitar: https://huggingface.co/rhasspy/piper-voices/tree/main/bg/bg_BG/dimitar/medium
+  Model card identifies CC0 dataset. Piper runtime GPL-3.0-or-later.
+- Ihor Shevchuk Filipino voice: https://huggingface.co/IhorShevchuk/piper-voice-tl-filipino
+  CC BY-NC-SA 4.0; audiobook data Ridhesh Bhati, filipino-tts-10k (CC BY 4.0),
+  base Indonesian news_tts medium. Experimental Tagalog phonemization.
+- Runtime: https://github.com/OHF-Voice/piper1-gpl and
+  https://github.com/microsoft/onnxruntime. Model cards are downloaded
+  together with the models; the source ZIP contains no third-party weights.
+  The noncommercial models are appropriate for personal learning; review
+  their licenses before any commercial use.

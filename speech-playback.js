@@ -1,7 +1,9 @@
-/* Shared stoppable browser voice and server WAV fallback. No browser model packs. */
+/* Shared stoppable neural, system and basic speech. No browser model packs. */
 (function(root){
 'use strict';
-function createSpeechPlayer({strict,backend,done,boundary,progress=()=>{},env=root}){
+const NATURAL=new Set(['as','bn','mr','bg','tl']);
+const VERSION='2.5.10';
+function createSpeechPlayer({strict,backend,done,boundary,progress=()=>{},voicePreference=()=> 'auto',env=root}){
  let active=null;
  function current(s){return active===s&&!s.finished;}
  function cleanup(s){
@@ -24,16 +26,17 @@ function createSpeechPlayer({strict,backend,done,boundary,progress=()=>{},env=ro
    const normalized=v=>v.lang.toLowerCase().replace(/_/g,'-');
    const exact=voices.find(v=>normalized(v)===wanted);
    if(exact)return exact;
+   if(base==='fil'||base==='tl')return voices.find(v=>['fil','tl'].includes(normalized(v).split('-')[0]));
    if(base==='zh')return voices.find(v=>['cmn','cmn-cn','cmn-tw','zh','zh-cn','zh-tw'].includes(normalized(v))&&(wanted==='zh-tw'?['cmn-tw','zh-tw'].includes(normalized(v)):!['zh-tw','cmn-tw'].includes(normalized(v))));
    return voices.find(v=>normalized(v).split('-')[0]===base);
  }
- function chunks(text){
+ function chunks(text,limit=175){
    const result=[];let i=0;
    while(i<text.length){
-     let end=Math.min(text.length,i+175);
+     let end=Math.min(text.length,i+limit);
      if(end<text.length){
        const window=text.slice(i,end);let cut=Math.max(window.lastIndexOf(' '),window.lastIndexOf('।'),window.lastIndexOf('。'),window.lastIndexOf('.'),window.lastIndexOf('!'),window.lastIndexOf('?'));
-       if(cut>80)end=i+cut+1;
+       if(cut>Math.floor(limit*0.45))end=i+cut+1;
        if(/[\uD800-\uDBFF]/.test(text[end-1]))end--;
      }
      result.push({text:text.slice(i,end),offset:i});i=end;
@@ -47,10 +50,11 @@ function createSpeechPlayer({strict,backend,done,boundary,progress=()=>{},env=ro
    s.waiting=false;
    if(s.index>=s.parts.length){finish(s,true,'Finished speaking.');return;}
    const part=s.parts[s.index],v=chooseVoice(s.locale,s.local);
-   if(s.serverOnly||!v||!env.SpeechSynthesisUtterance){
-     if(s.local){finish(s,false,'Matching on-device voice unavailable. Enable online speech or install a matching system voice.');return;}
+   if(s.serverOnly||s.mode==='basic'||s.mode==='natural'||!v||!env.SpeechSynthesisUtterance){
+     if(s.local||s.mode==='system'){finish(s,false,'Matching system voice unavailable. Select Natural / automatic in Settings or install a matching system voice.');return;}
      server(s,part);return;
    }
+   progress('Using browser/system voice: '+(v.name||v.lang));
    let started=0,completed=false;
    const u=new env.SpeechSynthesisUtterance(part.text);
    s.utter=u;u.lang=v.lang;u.voice=v;u.rate=s.rate;
@@ -59,7 +63,7 @@ function createSpeechPlayer({strict,backend,done,boundary,progress=()=>{},env=ro
      clearTimeout(s.timer);s.timer=null;
      u.onend=u.onerror=u.onstart=u.onboundary=null;s.utter=null;
      try{env.speechSynthesis.cancel();}catch{}
-     if(s.local){finish(s,false,message);return;}
+     if(s.local||s.mode==='system'){finish(s,false,message);return;}
      s.serverOnly=true;server(s,part);
    }
    s.timer=setTimeout(()=>{if(!s.paused)recover('Browser voice did not start.');},3500);
@@ -75,25 +79,45 @@ function createSpeechPlayer({strict,backend,done,boundary,progress=()=>{},env=ro
  }
  async function server(s,part){
    if(!current(s))return;
-   progress('Using LinguaFlow server voice…');s.serverOnly=true;
-   const abort=new AbortController();s.abort=abort;s.timer=setTimeout(()=>abort.abort(),65000);
+   progress(s.mode==='natural'?'Preparing natural neural speech on Render…':'Preparing basic server speech…');s.serverOnly=true;
+   const abort=new AbortController();s.abort=abort;s.timer=setTimeout(()=>abort.abort(),105000);
    try{
-     const r=await env.fetch(backend()+'/api/speech',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:part.text,language:s.lang,rate:s.rate}),signal:abort.signal,cache:'no-store'});
+     const base=backend();
+     const voiceMode=s.mode==='natural'?'natural':'basic';
+     const options={method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:part.text,language:s.lang,rate:s.rate,voiceMode}),signal:abort.signal,cache:'no-store'};
+     let r=await env.fetch(base+'/api/speech',options);
+     if(!current(s))return;
+     if(r.status===404){
+       const health=await env.fetch(base+'/api/health',{signal:abort.signal,cache:'no-store'}).then(x=>x.json()).catch(()=>null);
+       if(!current(s))return;
+       if(health?.version!==VERSION)throw Error('Speech endpoint version mismatch. Render reports '+(health?.version||'no version')+'. Deploy '+VERSION+' to Render and GitHub, then reload.');
+       r=await env.fetch(base+'/api/tts',options);
+       if(!current(s))return;
+       if(r.status===404)throw Error('Speech endpoint missing on Render '+VERSION+'. Confirm server.py and neural_speech.py were uploaded.');
+     }
      if(!r.ok){let message='Server voice unavailable (HTTP '+r.status+')';try{message=(await r.json()).error||message;}catch{}throw Error(message);}
+     const engine=r.headers?.get('X-LinguaFlow-Voice')||'';
+     if(voiceMode==='natural'&&!engine.includes('neural'))throw Error('The server did not identify a neural voice. Update Render to '+VERSION+'; basic speech was not played.');
+     const playbackRate=Number(r.headers?.get('X-LinguaFlow-Playback-Rate')||1);
      const blob=await r.blob();
      if(!current(s))return;
      if(blob.size<1000||!blob.type.includes('audio/'))throw Error('Server voice returned no audio.');
      clearTimeout(s.timer);s.timer=null;s.abort=null;
      s.url=env.URL.createObjectURL(blob);
      const audio=new env.Audio(s.url);s.audio=audio;
+     audio.playbackRate=Number.isFinite(playbackRate)&&playbackRate>=0.5&&playbackRate<=2?playbackRate:1;
+     audio.preservesPitch=true;
+     progress('Playing '+(engine||'server voice')+' · '+s.lang);
      audio.onended=()=>{if(current(s)){s.index++;next(s);}};
      audio.onerror=()=>finish(s,false,'Server audio could not be played.');
      if(!s.paused)await audio.play();
-   }catch(e){if(current(s))finish(s,false,e.name==='NotAllowedError'?'Playback blocked by browser. Click Listen again or allow audio playback.':('Speech could not play: '+e.message));}
+   }catch(e){if(current(s))finish(s,false,e.name==='NotAllowedError'?'Playback blocked by browser. Click Listen again or allow audio playback.':('Speech could not play: '+(e.name==='AbortError'?'Server speech timed out. Render may be waking up; try again.':e.message)));}
  }
  function speak(text,lang,locale,rate,id){
    stop();
-   const s={id,text,lang,locale,rate:Number(rate)||1,parts:chunks(String(text)),index:0,local:strict(),serverOnly:false,paused:false,finished:false};
+   const local=strict(),pref=voicePreference();
+   const mode=local||pref==='system'?'system':pref==='basic'?'basic':NATURAL.has(lang)?'natural':'auto';
+   const s={id,text,lang,locale,rate:Number(rate)||1,parts:chunks(String(text),mode==='natural'?110:175),index:0,local,mode,serverOnly:false,paused:false,finished:false};
    active=s;next(s);
  }
  function pause(){const s=active;if(!s)return;s.paused=true;if(s.audio)s.audio.pause();else if(s.utter)env.speechSynthesis.pause();}

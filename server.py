@@ -9,9 +9,9 @@ from collections import OrderedDict
 from email.utils import parsedate_to_datetime
 import json, os, time, webbrowser, threading
 
-VERSION = '2.5.9'
+VERSION = '2.5.10'
 import server_models
-import speech_synth, romanize_server
+import speech_synth, romanize_server, neural_speech
 ALLOWED = {('translate.googleapis.com', '/translate_a/single'),
            ('translate.google.com', '/translate_a/single'),
            ('api.mymemory.translated.net', '/get')}
@@ -85,7 +85,7 @@ class Handler(SimpleHTTPRequestHandler):
         origins = {x.strip() for x in os.environ.get('LF_ALLOWED_ORIGINS', DEFAULT_ORIGIN).split(',')}
         if origin and self.origin_allowed():
             self.send_header('Access-Control-Allow-Origin', origin)
-            self.send_header('Access-Control-Expose-Headers', 'Retry-After')
+            self.send_header('Access-Control-Expose-Headers', 'Retry-After, X-LinguaFlow-Voice, X-LinguaFlow-Playback-Rate')
             self.send_header('Vary', 'Origin')
         self.send_header('Cache-Control', 'no-store')
         super().end_headers()
@@ -124,14 +124,26 @@ class Handler(SimpleHTTPRequestHandler):
             if path=='/api/romanize':
                 return self.reply(200,{'romanization':romanize_server.romanize(text,lang)})
             rate=body.get('rate',1)
-            data=speech_synth.synthesize(text,lang,rate)
+            mode=body.get('voiceMode','auto')
+            if mode not in ('auto','natural','basic') or not isinstance(rate,(int,float)) or not 0.5<=rate<=2:
+                return self.reply(400,{'error':'Invalid voice mode or speech speed'})
+            if mode=='natural' or (mode=='auto' and lang in neural_speech.VOICES):
+                data=neural_speech.synthesize(lang,text)
+                engine=neural_speech.VOICES[lang][0]
+                playback_rate=rate
+            else:
+                data=speech_synth.synthesize(text,lang,rate)
+                engine='Basic eSpeak (synthetic)'
+                playback_rate=1
             self.send_response(200)
+            self.send_header('X-LinguaFlow-Voice',engine)
+            self.send_header('X-LinguaFlow-Playback-Rate',str(playback_rate))
             self.send_header('Content-Type','audio/wav')
             self.send_header('Content-Length',str(len(data)))
             self.end_headers()
             try:self.wfile.write(data)
             except (BrokenPipeError,ConnectionResetError):pass
-        except speech_synth.SpeechError as e:return self.reply(422,{'error':str(e)})
+        except (speech_synth.SpeechError,neural_speech.NeuralSpeechError) as e:return self.reply(422,{'error':str(e)})
         except Exception as e:
             print('Auxiliary engine error:',type(e).__name__,flush=True)
             return self.reply(503,{'error':'Server speech or romanization unavailable; check deployment logs'})
@@ -139,7 +151,7 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         path=urlsplit(self.path).path
-        if path in ('/api/speech','/api/romanize'):return self.auxiliary(path)
+        if path in ('/api/speech','/api/tts','/api/romanize'):return self.auxiliary('/api/speech' if path=='/api/tts' else path)
         if path!='/api/online':
             return self.reply(404,{'error':'Unknown endpoint'})
         if not self.origin_allowed():
@@ -205,10 +217,13 @@ class Handler(SimpleHTTPRequestHandler):
         p = urlsplit(self.path)
         if p.path == '/api/health':
             return self.reply(200, {'app': 'LinguaFlow Web', 'version': VERSION})
+        if p.path in ('/api/speech','/api/tts'):
+            return self.reply(200,{'version':VERSION,'neuralVoices':neural_speech.status(),'basicVoices':speech_synth.available_voices()})
         if p.path == '/api/diagnostics':
             return self.reply(200, {'version': VERSION,
                 'serverEngine': server_models.status(),
                 'serverVoices': speech_synth.available_voices(),
+                'neuralVoices': neural_speech.status(),
                 'providers': {host: {'cooldownSeconds': remaining(host)}
                               for host, _ in sorted(ALLOWED)}})
         if p.path not in ('/api/translate', '/translate'):

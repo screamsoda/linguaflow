@@ -304,17 +304,27 @@ def ensure_route(f,t):
                 DOWNLOADS.submit(_download,a,b)
     raise ModelError("Preparing language model on the server (nothing is downloaded to your browser).","preparing")
 
+def release_active_model():
+    """Caller must hold INFERENCE, or run during single-threaded bootstrap."""
+    global ACTIVE
+    if ACTIVE:
+        try: ACTIVE[1].unload_model()
+        except Exception: pass
+        ACTIVE=None
+        gc.collect()
+        try:
+            import ctypes
+            trim=getattr(ctypes.CDLL(None), "malloc_trim", None)
+            if trim: trim(0)
+        except Exception: pass
+
 def _load(f,t):
     global ACTIVE
     k=key(f,t)
     if ACTIVE and ACTIVE[0]==k: return ACTIVE[1:]
     started=time.perf_counter()
     # Free old model before loading a new one for the small Render instance.
-    if ACTIVE:
-        try: ACTIVE[1].unload_model()
-        except Exception: pass
-        ACTIVE=None
-        gc.collect()
+    release_active_model()
     import ctranslate2
     import sentencepiece
     path=installed_path(f,t)
@@ -477,16 +487,13 @@ def bootstrap():
         print("PASS independent online engine:",f,"→",t,":",result,flush=True)
         results.append({"source":f,"target":t,"result":result})
     # Release the last model before auxiliary library smoke checks.
-    global ACTIVE
-    if ACTIVE:
-        ACTIVE[1].unload_model()
-        ACTIVE=None
-        gc.collect()
+    release_active_model()
     # Check full disclosed voice coverage plus actual WAV synthesis.
     subprocess.run([sys.executable,str(ROOT/"speech_synth.py")],check=True,timeout=90)
     subprocess.run([sys.executable,"-c","from romanize_server import romanize; from opencc import OpenCC; assert romanize('你好','zh-CN'); assert romanize('বাংলা','bn'); assert romanize('অসমীয়া','as'); assert OpenCC('s2t').convert('汉语') == '漢語'; print('PASS romanization and Chinese script conversion')"],check=True,timeout=90,cwd=ROOT)
     marker.write_text(json.dumps(results,ensure_ascii=False),encoding="utf-8")
     print("Server translation build checks passed",flush=True)
+    subprocess.run([sys.executable,str(ROOT/"neural_speech.py"),"--bootstrap"],check=True,cwd=ROOT)
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
