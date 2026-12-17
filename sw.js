@@ -1,8 +1,8 @@
 // Network-first app shell, cache-first pinned translation runtime.
 // Never cache /api/ requests or translation text.
-const CACHE='linguaflow-shell-256';
+const CACHE='linguaflow-shell-257';
 const scope=new URL(self.registration.scope);
-const shell=['./','./index.html','./local-translation.js?v=256','./translation-worker.js?v=256'];
+const shell=['./','./index.html','./local-translation.js?v=257','./translation-worker.js?v=257'];
 self.addEventListener('install',e=>e.waitUntil((async()=>{
   const cache=await caches.open(CACHE);
   await cache.addAll(shell.map(p=>new Request(new URL(p,scope),{cache:'reload'})));

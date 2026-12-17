@@ -1,0 +1,381 @@
+{
+  "source": "https://data.argosopentech.com/argospm/v1/",
+  "models": {
+    "el>en": {
+      "file": "translate-el_en-1_9.argosmodel",
+      "estimatedMiB": 69
+    },
+    "en>ar": {
+      "file": "translate-en_ar-1_0.argosmodel",
+      "estimatedMiB": 84
+    },
+    "en>az": {
+      "file": "translate-en_az-1_5.argosmodel",
+      "estimatedMiB": 119
+    },
+    "en>bg": {
+      "file": "translate-en_bg-1_9.argosmodel",
+      "estimatedMiB": 69
+    },
+    "en>bn": {
+      "file": "translate-en_bn-1_9.argosmodel",
+      "estimatedMiB": 68
+    },
+    "en>ca": {
+      "file": "translate-en_ca-1_9.argosmodel",
+      "estimatedMiB": 69
+    },
+    "en>cs": {
+      "file": "translate-en_cs-1_9_6.argosmodel",
+      "estimatedMiB": 64
+    },
+    "en>da": {
+      "file": "translate-en_da-1_9.argosmodel",
+      "estimatedMiB": 64
+    },
+    "en>de": {
+      "file": "translate-en_de-1_9.argosmodel",
+      "estimatedMiB": 70
+    },
+    "en>el": {
+      "file": "translate-en_el-1_9.argosmodel",
+      "estimatedMiB": 66
+    },
+    "en>es": {
+      "file": "translate-en_es-1_0.argosmodel",
+      "estimatedMiB": 83
+    },
+    "en>et": {
+      "file": "translate-en_et-1_9.argosmodel",
+      "estimatedMiB": 149
+    },
+    "en>eu": {
+      "file": "translate-en_eu-1_9.argosmodel",
+      "estimatedMiB": 72
+    },
+    "en>fa": {
+      "file": "translate-en_fa-1_5.argosmodel",
+      "estimatedMiB": 118
+    },
+    "en>fi": {
+      "file": "translate-en_fi-1_9.argosmodel",
+      "estimatedMiB": 66
+    },
+    "en>fr": {
+      "file": "translate-en_fr-1_9.argosmodel",
+      "estimatedMiB": 62
+    },
+    "en>ga": {
+      "file": "translate-en_ga-1_1.argosmodel",
+      "estimatedMiB": 94
+    },
+    "en>gl": {
+      "file": "translate-en_gl-1_9.argosmodel",
+      "estimatedMiB": 72
+    },
+    "en>he": {
+      "file": "translate-en_he-1_5.argosmodel",
+      "estimatedMiB": 120
+    },
+    "en>hi": {
+      "file": "translate-en_hi-1_1.argosmodel",
+      "estimatedMiB": 102
+    },
+    "en>hu": {
+      "file": "translate-en_hu-1_9.argosmodel",
+      "estimatedMiB": 65
+    },
+    "en>id": {
+      "file": "translate-en_id-1_9.argosmodel",
+      "estimatedMiB": 65
+    },
+    "en>it": {
+      "file": "translate-en_it-1_0.argosmodel",
+      "estimatedMiB": 84
+    },
+    "en>ja": {
+      "file": "translate-en_ja-1_1.argosmodel",
+      "estimatedMiB": 115
+    },
+    "en>ko": {
+      "file": "translate-en_ko-1_1.argosmodel",
+      "estimatedMiB": 115
+    },
+    "en>lt": {
+      "file": "translate-en_lt-1_9.argosmodel",
+      "estimatedMiB": 65
+    },
+    "en>lv": {
+      "file": "translate-en_lv-1_9.argosmodel",
+      "estimatedMiB": 65
+    },
+    "en>ms": {
+      "file": "translate-en_ms-1_9.argosmodel",
+      "estimatedMiB": 66
+    },
+    "en>nb": {
+      "file": "translate-en_nb-1_9.argosmodel",
+      "estimatedMiB": 63
+    },
+    "en>nl": {
+      "file": "translate-en_nl-1_8.argosmodel",
+      "estimatedMiB": 68
+    },
+    "en>pl": {
+      "file": "translate-en_pl-1_9.argosmodel",
+      "estimatedMiB": 64
+    },
+    "en>pt": {
+      "file": "translate-en_pt-1_9.argosmodel",
+      "estimatedMiB": 63
+    },
+    "en>ro": {
+      "file": "translate-en_ro-1_9.argosmodel",
+      "estimatedMiB": 68
+    },
+    "en>ru": {
+      "file": "translate-en_ru-1_7.argosmodel",
+      "estimatedMiB": 119
+    },
+    "en>sk": {
+      "file": "translate-en_sk-1_9.argosmodel",
+      "estimatedMiB": 68
+    },
+    "en>sl": {
+      "file": "translate-en_sl-1_9.argosmodel",
+      "estimatedMiB": 66
+    },
+    "en>sq": {
+      "file": "translate-en_sq-1_9.argosmodel",
+      "estimatedMiB": 66
+    },
+    "en>sr": {
+      "file": "translate-en_sr-1_9.argosmodel",
+      "estimatedMiB": 66
+    },
+    "en>sv": {
+      "file": "translate-en_sv-1_5.argosmodel",
+      "estimatedMiB": 103
+    },
+    "en>sw": {
+      "file": "translate-en_sw-1_11.argosmodel",
+      "estimatedMiB": 72
+    },
+    "en>th": {
+      "file": "translate-en_th-1_9.argosmodel",
+      "estimatedMiB": 64
+    },
+    "en>tl": {
+      "file": "translate-en_tl-1_9.argosmodel",
+      "estimatedMiB": 66
+    },
+    "en>tr": {
+      "file": "translate-en_tr-1_5.argosmodel",
+      "estimatedMiB": 119
+    },
+    "en>uk": {
+      "file": "translate-en_uk-1_9.argosmodel",
+      "estimatedMiB": 67
+    },
+    "en>vi": {
+      "file": "translate-en_vi-1_9.argosmodel",
+      "estimatedMiB": 65
+    },
+    "en>zh": {
+      "file": "translate-en_zh-1_9.argosmodel",
+      "estimatedMiB": 67
+    },
+    "en>zt": {
+      "file": "translate-en_zt-1_9.argosmodel",
+      "estimatedMiB": 67
+    },
+    "es>en": {
+      "file": "translate-es_en-1_0.argosmodel",
+      "estimatedMiB": 83
+    },
+    "es>pt": {
+      "file": "translate-es_pt-1_0.argosmodel",
+      "estimatedMiB": 64
+    },
+    "et>en": {
+      "file": "translate-et_en-1_9.argosmodel",
+      "estimatedMiB": 149
+    },
+    "eu>en": {
+      "file": "translate-eu_en-1_9.argosmodel",
+      "estimatedMiB": 72
+    },
+    "fa>en": {
+      "file": "translate-fa_en-1_5.argosmodel",
+      "estimatedMiB": 113
+    },
+    "fi>en": {
+      "file": "translate-fi_en-1_9.argosmodel",
+      "estimatedMiB": 66
+    },
+    "fr>en": {
+      "file": "translate-fr_en-1_9.argosmodel",
+      "estimatedMiB": 64
+    },
+    "ga>en": {
+      "file": "translate-ga_en-1_1.argosmodel",
+      "estimatedMiB": 91
+    },
+    "gl>en": {
+      "file": "translate-gl_en-1_9.argosmodel",
+      "estimatedMiB": 72
+    },
+    "he>en": {
+      "file": "translate-he_en-1_5.argosmodel",
+      "estimatedMiB": 110
+    },
+    "hi>en": {
+      "file": "translate-hi_en-1_1.argosmodel",
+      "estimatedMiB": 98
+    },
+    "hu>en": {
+      "file": "translate-hu_en-1_9.argosmodel",
+      "estimatedMiB": 68
+    },
+    "ko>en": {
+      "file": "translate-ko_en-1_1.argosmodel",
+      "estimatedMiB": 113
+    },
+    "lt>en": {
+      "file": "translate-lt_en-1_9.argosmodel",
+      "estimatedMiB": 68
+    },
+    "lv>en": {
+      "file": "translate-lv_en-1_9.argosmodel",
+      "estimatedMiB": 68
+    },
+    "ms>en": {
+      "file": "translate-ms_en-1_9.argosmodel",
+      "estimatedMiB": 66
+    },
+    "nb>en": {
+      "file": "translate-nb_en-1_9.argosmodel",
+      "estimatedMiB": 64
+    },
+    "nl>en": {
+      "file": "translate-nl_en-1_8.argosmodel",
+      "estimatedMiB": 67
+    },
+    "pl>en": {
+      "file": "translate-pl_en-1_9.argosmodel",
+      "estimatedMiB": 68
+    },
+    "pt>en": {
+      "file": "translate-pt_en-1_9.argosmodel",
+      "estimatedMiB": 66
+    },
+    "pt>es": {
+      "file": "translate-pt_es-1_0.argosmodel",
+      "estimatedMiB": 64
+    },
+    "ro>en": {
+      "file": "translate-ro_en-1_9.argosmodel",
+      "estimatedMiB": 67
+    },
+    "ru>en": {
+      "file": "translate-ru_en-1_0.argosmodel",
+      "estimatedMiB": 80
+    },
+    "sk>en": {
+      "file": "translate-sk_en-1_9.argosmodel",
+      "estimatedMiB": 68
+    },
+    "sl>en": {
+      "file": "translate-sl_en-1_9.argosmodel",
+      "estimatedMiB": 69
+    },
+    "sq>en": {
+      "file": "translate-sq_en-1_9.argosmodel",
+      "estimatedMiB": 67
+    },
+    "sr>en": {
+      "file": "translate-sr_en-1_9.argosmodel",
+      "estimatedMiB": 67
+    },
+    "sv>en": {
+      "file": "translate-sv_en-1_5.argosmodel",
+      "estimatedMiB": 91
+    },
+    "sw>en": {
+      "file": "translate-sw_en-1_11.argosmodel",
+      "estimatedMiB": 72
+    },
+    "th>en": {
+      "file": "translate-th_en-1_9.argosmodel",
+      "estimatedMiB": 68
+    },
+    "tl>en": {
+      "file": "translate-tl_en-1_9.argosmodel",
+      "estimatedMiB": 68
+    },
+    "tr>en": {
+      "file": "translate-tr_en-1_5.argosmodel",
+      "estimatedMiB": 115
+    },
+    "uk>en": {
+      "file": "translate-uk_en-1_9.argosmodel",
+      "estimatedMiB": 73
+    },
+    "vi>en": {
+      "file": "translate-vi_en-1_9.argosmodel",
+      "estimatedMiB": 63
+    },
+    "zh>en": {
+      "file": "translate-zh_en-1_9.argosmodel",
+      "estimatedMiB": 71
+    },
+    "zt>en": {
+      "file": "translate-zt_en-1_9.argosmodel",
+      "estimatedMiB": 71
+    },
+    "ar>en": {
+      "file": "translate-ar_en-1_0.argosmodel",
+      "estimatedMiB": 78
+    },
+    "az>en": {
+      "file": "translate-az_en-1_5.argosmodel",
+      "estimatedMiB": 115
+    },
+    "bg>en": {
+      "file": "translate-bg_en-1_9.argosmodel",
+      "estimatedMiB": 69
+    },
+    "bn>en": {
+      "file": "translate-bn_en-1_9.argosmodel",
+      "estimatedMiB": 67
+    },
+    "ca>en": {
+      "file": "translate-ca_en-1_7.argosmodel",
+      "estimatedMiB": 72
+    },
+    "cs>en": {
+      "file": "translate-cs_en-1_9_6.argosmodel",
+      "estimatedMiB": 68
+    },
+    "da>en": {
+      "file": "translate-da_en-1_9.argosmodel",
+      "estimatedMiB": 66
+    },
+    "de>en": {
+      "file": "translate-de_en-1_0.argosmodel",
+      "estimatedMiB": 83
+    },
+    "id>en": {
+      "file": "translate-id_en-1_9.argosmodel",
+      "estimatedMiB": 65
+    },
+    "it>en": {
+      "file": "translate-it_en-1_0.argosmodel",
+      "estimatedMiB": 83
+    },
+    "ja>en": {
+      "file": "translate-ja_en-1_1.argosmodel",
+      "estimatedMiB": 112
+    }
+  }
+}

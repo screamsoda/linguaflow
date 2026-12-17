@@ -1,0 +1,4 @@
+# CPU-only runtime; no PyTorch, no browser model download required.
+ctranslate2==4.6.0
+sentencepiece==0.2.1
+numpy==1.26.4

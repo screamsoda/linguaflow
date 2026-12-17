@@ -1,101 +1,170 @@
-# LinguaFlow Web 2.5.6
+# LinguaFlow Web 2.5.7 — online-first release
 
-This is a web-only update to 2.5.5. Existing translation, language-learning, speech,
-conversation, scan/OCR, vocabulary and grammar features are retained.
+This release adds a translation engine to the existing LinguaFlow Render
+service itself. Unlike the 2.5.6 workaround, translating online does **not**
+require installing language packs, downloading AI models in the browser, or
+getting an API key. Render automatically prepares its model files during
+deployment and when a new supported language direction is requested.
 
-## Recommended: use your existing GitHub + Render deployment
+## IMPORTANT: upgrade the existing Render deployment
 
-1. Extract this ZIP. In your existing GitHub repository (`screamsoda/linguaflow`),
-   upload **the files inside the ZIP**, not the ZIP itself or an extra subfolder.
-   Replace the existing files. The legacy `bridge.js` is no longer used and may
-   be deleted. Do not replace/delete unrelated repository configuration.
-2. Commit the changes to the branch that GitHub Pages and Render are configured
-   to deploy. Keep the existing Render service. Wait for both deployments.
-   Render's existing commands stay the same:
-   build: `python -m py_compile server.py`; start: `python server.py`;
-   health path: `/api/health`.
-3. Open https://linguaflow-nx3y.onrender.com/api/health and verify version 2.5.6.
-   Then open https://screamsoda.github.io/linguaflow/ and hard-refresh with
-   Ctrl+Shift+R. Check Settings → About for 2.5.6 Web.
-4. Settings → Offline translation → Translation server: the Render origin is
-   now the default for your GitHub Pages hostname. Existing saved server
-   overrides are retained; if needed, erase the address and Save server to
-   restore the default. Test connection verifies the server, **not** translation.
-   Test translation actually translates a sentence using the selected mode.
-5. Select Automatic mode. In recent desktop Chrome, choose English → Spanish
-   in Browser language packs and click Download selected pair. To translate
-   Spanish → English, click Reverse direction and Download selected pair again.
-   Test translation should now report the browser language pack when available.
-   Download more directions as needed; the pair selector is independent of the
-   ordinary translation screen. No API key is needed.
+You can retain the existing Web Service and GitHub Pages site.
+The previous Render build command only compiled the Python file; this release
+needs a new build command to install the lightweight CPU inference runtime,
+prepare both English/Spanish directions, and run actual translation tests.
 
-The Render service itself can also serve the whole website at its HTTPS root.
-Existing LF_ALLOWED_ORIGINS should be https://screamsoda.github.io (no slash or
-repository path). The bundled render.yaml has that value. For other hosts,
-change it to the exact allowed origin(s), comma-separated.
+1. Extract the ZIP. Upload the files INSIDE it to the root of the existing
+   GitHub repository `screamsoda/linguaflow` (replace the same-named older files).
+   The `tests/` folder is optional for deployment; preserve other repo settings.
+   Include `requirements.txt`, `server_models.py`, `server-models.json` and
+   `.python-version` if your upload UI permits hidden files. The explicit
+   PYTHON_VERSION environment setting below also works. The old `bridge.js`
+   is no longer used. Do not upload the ZIP itself.
+2. In Render, open the existing `linguaflow` web service → Settings →
+   Build & Deploy. Edit the **Build Command** to:
 
-## Run on Windows without hosting
-Extract all files, close the old server, run START_WINDOWS.bat (Python 3
-required) and open http://127.0.0.1:8766/. Do not open index.html as a file.
-The health check is http://127.0.0.1:8766/api/health.
+       python -m pip install -r requirements.txt && python server_models.py --bootstrap && python -m py_compile server.py
 
-## Translation engines
-- **Automatic** (default): use previously prepared on-device translation
-  when possible; otherwise try Google and MyMemory, and then try local
-  translation. The provider can be inspected in Settings.
-- **Online only:** use the online providers; no local neural fallback.
-- **Offline only:** only built-in vocabulary and on-device translation;
-  no online translation or online romanization requests.
-- **Browser language packs:** use the browser's native Translator API where
-  available. Browser/device support and available directions vary. Browser
-  storage and model installation are managed by the browser. The app remembers
-  prepared directions locally; clearing site data or a browser pack can make
-  those directions unavailable. If the browser requires user activation again,
-  revisit Settings and press Download selected pair.
-- **Optional multilingual NLLB:** click Download multilingual model and confirm
-  the large download. No per-language download is necessary for this engine.
-  It uses quantized Xenova/nllb-200-distilled-600M with Transformers.js 3.8.1
-  in a dedicated worker, and maps all 79 displayed language codes (including
-  Assamese, Tagalog and Khmer). The model is CC BY-NC 4.0: personal/non-commercial
-  use only. Review https://huggingface.co/Xenova/nllb-200-distilled-600M.
-  About 900 MB–1 GB of assets; allow several GB of RAM and disk space. Use Wi-Fi
-  and a desktop/laptop. Inference can be slow without GPU acceleration; the
-  current build uses WASM for compatibility. This is a machine translation
-  model, not a conversational AI. The first download runs a sample translation
-  before marking it prepared. Browser cache may be evicted; if missing, prepare
-  it again. The model is optional, and is NOT embedded in this ZIP.
-- The app shell and pinned translation runtime are cached by a service worker
-  for offline use after initial online loading. Browser model storage may be
-  evicted; check offline mode while still able to reconnect. Offline speech,
-  OCR language data and romanization remain separate; local translation does
-  not guarantee they are available for a language. Scan auto-detect continues
-  to depend on online detection; explicitly select the source language offline.
+   Keep the **Start Command**:
 
-## Why the cloud error occurred
-A valid /api/health response proves the Render process is running, not that
-Google/MyMemory accept requests from its IP. Upstream services may still
-reject requests, redirect to a consent page, or rate-limit a shared IP.
-2.5.6 retains the HTTPS/host/path allowlist and intentionally does not follow
-arbitrary redirects. It reports blocked providers and respects Retry-After
-and cooldowns rather than repeatedly retrying blocked requests. Successful
-translations are cached in bounded memory (not saved to disk by the proxy;
-the proxy cache expires after 10 minutes). The browser session cache can be
-cleared from Settings. Cloud hosting may still cold-start. No guarantee is
-made for free online provider uptime or translation accuracy.
+       python server.py
 
-Translation text is sent to online providers in Online mode and when Automatic
-falls back online. Offline only keeps translation requests on the device.
-Browser speech has separate privacy/availability constraints. The public
-proxy is not authenticated; it has bounded upstream concurrency, but a
-public/high-traffic deployment should use additional hosting-level rate
-limits or authentication.
+   Keep the **Health Check Path**:
 
-## Validation
-Python mocked upstream tests: allowed redirect policy, health/version, CORS,
-rate-limit/cooldown, and cache verified. JS syntax and isolated routing tests:
-GitHub default backend, cooldown, online path, offline-only isolation, browser
-pack fallback and all displayed model language mappings verified with mock
-engines. Actual Render upstream access, browser-native pack download,
-approximately 1 GB model inference and full interactive browser UI were not
-verified in the build environment. The included connection/translation test
-and model self-test allow you to verify these on your own system.
+       /api/health
+
+3. In Render's Environment tab set:
+
+       PYTHON_VERSION=3.12.11
+       LF_ALLOWED_ORIGINS=https://screamsoda.github.io
+
+   The second variable may already be set; keep it if the exact origin is
+   correct (no repository path or trailing slash). The bundled render.yaml
+   declares these settings for Blueprint users, but a manually created
+   existing service needs the changes in its dashboard.
+4. On Render, use Manual Deploy → Clear build cache & deploy (or Deploy latest
+   commit if that option is unavailable). Wait for the build to finish.
+   It fetches two official ~83 MiB Argos model archives and installs
+   CTranslate2/SentencePiece on the server, **not the user's computer**.
+   Build logs must contain two real translation PASS messages:
+      PASS independent online engine: en → es
+      PASS independent online engine: es → en
+   followed by "Server translation build checks passed".
+   A model/inference failure deliberately fails the build rather than
+   silently declaring the deployment ready. If deployment fails, do not
+   assume version 2.5.7 is working; send the first error in Render's log.
+5. Open https://linguaflow-nx3y.onrender.com/api/health
+   Expected: {"app": "LinguaFlow Web", "version": "2.5.7"}.
+   Open https://linguaflow-nx3y.onrender.com/api/diagnostics and check
+   serverEngine.dependenciesAvailable, coreInstalled and buildVerified are
+   true. Health alone does NOT validate translation.
+6. Open https://screamsoda.github.io/linguaflow/ and hard refresh (Ctrl+Shift+R).
+   In Settings → About, verify 2.5.7 Web. Select Settings → Translation
+   settings (formerly Offline translation). Select **Online only (no
+   downloads needed)**. Do not open the optional offline download section.
+   Click **Test connection**, then **Test online translation**. The second
+   button bypasses all caches, local packs, vocabulary shortcuts, Google
+   and MyMemory; it checks two real sentences through the server's model.
+7. Once both tests pass, try any fresh sentence in Translate text & voice,
+   e.g. "We are taking the children to school tomorrow." Choose English →
+   Spanish and then reverse the direction. The translation status should
+   show "LinguaFlow server (Argos)" or a successful session cache entry.
+   The same shared provider is used by the five-language translator,
+   live captions, vocabulary, stories, conversations, scan translation,
+   and other online translation/learning features.
+
+## Online architecture and coverage
+
+- **Online only** is the default for new users. It uses the independent
+  LinguaFlow server, then the existing hosted Google and MyMemory endpoints
+  if the independent engine is unable to complete the request.
+- **Automatic** now also prioritizes online engines. Only a previously
+  prepared offline model may be used if online translation fails. It does not install new browser packs or models. Previously opted-in
+  models may need to restore evicted cache assets; Online only never uses
+  the browser model engine.
+- **Offline only** and optional browser pack/model buttons are retained
+  for later testing. They are not part of the online diagnostic.
+- The independent engine uses official Argos Translate packages from
+  https://data.argosopentech.com/argospm/v1/ with CTranslate2 int8 CPU
+  inference and SentencePiece tokenization. Only a single translation
+  model is resident in memory at a time to accommodate small cloud
+  instances. The primary manifest selects compact fixed model versions,
+  including the 83 MiB versions for both Spanish directions. Hosting
+  data fallback is the official https://argos-net.com/v1/ service;
+  model retrieval is not a third-party inference service.
+- The manifest lists 94 direct directions, including English and 46
+  other app languages in both directions. If a direct pair is not in
+  the catalog, the server can translate through English where both
+  directions exist. Pivoting can reduce translation accuracy. Other
+  supported models are downloaded automatically **by Render** on first
+  use; the browser shows a preparation message and retries. This can
+  take minutes. No model files are downloaded to the browser. The compact
+  catalog does not include Assamese, Khmer, and various other languages;
+  those still use online Google/MyMemory fallbacks. A dependable independent
+  online solution for all 79 languages would require broader models and
+  more hosting resources or a supported translation API.
+- Free Render instances have limited RAM and CPU and may spin down.
+  The implementation deliberately uses one CPU inference session and one
+  model download at a time, with a bounded server model directory. If a
+  runtime model loads too slowly or the service reports excessive memory
+  usage, inspect Render logs. No guarantee of free hosting capacity or
+  external provider uptime is made. Models prepared at runtime may need
+  to be prepared again after a restart; bootstrap models are built with
+  each deployment.
+- Romanization, browser speech services and automatic OCR language
+  detection have separate constraints from text translation. For scanning
+  text, manually selecting a source language avoids the existing online
+  language-detection dependency. Enhanced OCR and older learning features
+  have been preserved.
+- Model files and source code are not served by the Python static web
+  server. Translations are submitted as JSON POST to the user's server
+  and cached briefly in bounded RAM only. Existing external fallback
+  requests may send text to those providers; avoid confidential input.
+  The public server has concurrency and cache limits but no user
+  authentication. Higher-traffic public deployment requires stronger
+  rate limits/authentication.
+
+## Optional local Windows use
+
+For GitHub/Render usage, none of the following is required.
+As in earlier versions, extract the ZIP, close the old server, and run
+START_WINDOWS.bat (Python 3 required), then use http://127.0.0.1:8766/.
+The old Google/MyMemory fallback still works when those providers accept
+local requests. To use the new independent engine without relying on
+the cloud, optionally install Python 3.12 and run these in the extracted
+folder (this DOES download model files onto the Windows computer):
+
+    py -3.12 -m pip install -r requirements.txt
+    py -3.12 server_models.py --bootstrap
+    py -3.12 server.py
+
+Alternatively, set the server address in the local site's settings to
+your Render HTTPS URL and configure Render CORS for the app origin if
+needed. Settings are origin-specific; use the GitHub Pages site for the
+normal online workflow.
+
+## Tests and verification
+
+The supplied tests use actual local HTTP requests and mocked model
+inference/upstream services; they do not request any browser packs:
+    python -m unittest discover -s tests -v
+    node tests/test_client.cjs
+
+Passed test coverage: version and diagnostics, CORS, model route selection,
+binary archive guardrails, model invocation contract, independent online
+endpoint, cache bypass, preparation/busy state handling, blocked third-party
+fallback, online-first/no-pack browser routing, offline network isolation,
+and the existing default GitHub backend. Inline JS and Python syntax passed.
+
+The build environment could not fetch/install the external native model
+dependencies or download the large model archives. Actual neural
+inference, free Render runtime memory, live deployment and full browser UI
+have NOT been verified here. The mandatory Render build smoke test and
+explicit online translation diagnostic are designed to validate the real
+engine before relying on it. Do not use the green health response alone.
+
+References:
+- Argos project: https://github.com/argosopentech/argos-translate
+- Official model archive list: https://data.argosopentech.com/argospm/v1/
+- CTranslate2 CPU quantization: https://opennmt.net/CTranslate2/quantization.html
+- Render Python version: https://render.com/docs/python-version

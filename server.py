@@ -9,7 +9,8 @@ from collections import OrderedDict
 from email.utils import parsedate_to_datetime
 import json, os, time, webbrowser, threading
 
-VERSION = '2.5.6'
+VERSION = '2.5.7'
+import server_models
 ALLOWED = {('translate.googleapis.com', '/translate_a/single'),
            ('translate.google.com', '/translate_a/single'),
            ('api.mymemory.translated.net', '/get')}
@@ -17,6 +18,8 @@ DEFAULT_ORIGIN = 'https://screamsoda.github.io'
 LOCK = Lock()
 COOLDOWN = {}
 SLOTS = BoundedSemaphore(8)
+MODEL_SLOTS = BoundedSemaphore(5)
+MODEL_CACHE = OrderedDict()
 # Successful small responses are held in memory only, never stored on disk.
 CACHE = OrderedDict()
 CACHE_LIMIT = 256
@@ -58,10 +61,27 @@ class SafeRedirect(HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 class Handler(SimpleHTTPRequestHandler):
+    def origin_allowed(self):
+        origin=self.headers.get('Origin','')
+        if not origin: return True
+        configured={x.strip() for x in os.environ.get('LF_ALLOWED_ORIGINS',DEFAULT_ORIGIN).split(',')}
+        own_host=self.headers.get('Host','')
+        # Render terminates HTTPS; the same-site origin must match the host.
+        return origin in configured or origin in ('https://'+own_host,'http://'+own_host)
+
+    def do_OPTIONS(self):
+        if not self.origin_allowed(): return self.reply(403,{'error':'Origin not allowed'})
+        self.send_response(204)
+        self.send_header('Access-Control-Allow-Methods','GET, POST, OPTIONS')
+        self.send_header('Access-Control-Allow-Headers','Content-Type')
+        self.send_header('Access-Control-Max-Age','600')
+        self.send_header('Content-Length','0')
+        self.end_headers()
+
     def end_headers(self):
         origin = self.headers.get('Origin', '')
         origins = {x.strip() for x in os.environ.get('LF_ALLOWED_ORIGINS', DEFAULT_ORIGIN).split(',')}
-        if origin and origin in origins:
+        if origin and self.origin_allowed():
             self.send_header('Access-Control-Allow-Origin', origin)
             self.send_header('Access-Control-Expose-Headers', 'Retry-After')
             self.send_header('Vary', 'Origin')
@@ -87,16 +107,78 @@ class Handler(SimpleHTTPRequestHandler):
         return self.reply(status, {'error': message, 'provider': host,
                                    'retryAfter': seconds or 0}, seconds)
 
+    def do_POST(self):
+        if urlsplit(self.path).path!='/api/online':
+            return self.reply(404,{'error':'Unknown endpoint'})
+        if not self.origin_allowed():
+            return self.reply(403,{'error':'Origin not allowed'})
+        try:
+            if self.headers.get_content_type()!='application/json':
+                raise ValueError('Expected application/json')
+            n=int(self.headers.get('Content-Length','0'))
+            if n<1 or n>64000: raise ValueError('Request too large')
+            body=json.loads(self.rfile.read(n))
+            text,f,t=body['text'],body['source'],body['target']
+            if not all(isinstance(x,str) for x in (text,f,t)) or not text.strip() or len(text)>6000:
+                raise ValueError('Text must contain 1–6000 characters')
+            if not all(len(x)<=12 and x and all(c.isascii() and (c.isalpha() or c=='-') for c in x) for x in (f,t)):
+                raise ValueError('Invalid language code')
+            bypass=body.get('diagnostic') is True
+        except (ValueError,TypeError,KeyError,AttributeError):
+            return self.reply(400,{'error':'Invalid translation request (text, source, target required)'})
+        cache_key=(f,t,text)
+        if not bypass:
+            with LOCK:
+                cached=MODEL_CACHE.get(cache_key)
+                if cached and time.monotonic()-cached[0]<CACHE_TTL:
+                    MODEL_CACHE.move_to_end(cache_key)
+                elif cached:
+                    del MODEL_CACHE[cache_key];cached=None
+            if cached:
+                return self.reply(200,dict(cached[1],cached=True))
+        if not MODEL_SLOTS.acquire(blocking=False):
+            return self.reply(503,{'error':'Server translation is busy','code':'busy'},2)
+        try:
+            value=server_models.translate(text,f,t)
+            result={'translation':value,'engine':'LinguaFlow server (Argos)','source':f,'target':t}
+            if not bypass and len(text)<2000:
+                with LOCK:
+                    MODEL_CACHE[cache_key]=(time.monotonic(),result)
+                    MODEL_CACHE.move_to_end(cache_key)
+                    while len(MODEL_CACHE)>CACHE_LIMIT:MODEL_CACHE.popitem(last=False)
+            return self.reply(200,result)
+        except server_models.ModelError as e:
+            if e.code=='preparing':return self.reply(202,{'error':str(e),'code':e.code},3)
+            if e.code=='busy':return self.reply(503,{'error':str(e),'code':e.code},2)
+            if e.code=='unsupported':return self.reply(422,{'error':str(e),'code':e.code})
+            return self.reply(503,{'error':str(e),'code':e.code})
+        except Exception as e:
+            # Avoid exposing text, local paths, model filenames or tracebacks to clients.
+            print('Server engine error:',type(e).__name__,flush=True)
+            return self.reply(502,{'error':'Server model inference failed; check Render logs','code':'inference'})
+        finally:
+            MODEL_SLOTS.release()
+
+    def do_HEAD(self):
+        if urlsplit(self.path).path not in ('/','/index.html','/local-translation.js','/translation-worker.js','/sw.js'):
+            self.send_response(404);self.end_headers();return
+        return super().do_HEAD()
+
     def do_GET(self):
         p = urlsplit(self.path)
         if p.path == '/api/health':
             return self.reply(200, {'app': 'LinguaFlow Web', 'version': VERSION})
         if p.path == '/api/diagnostics':
             return self.reply(200, {'version': VERSION,
+                'serverEngine': server_models.status(),
                 'providers': {host: {'cooldownSeconds': remaining(host)}
                               for host, _ in sorted(ALLOWED)}})
         if p.path not in ('/api/translate', '/translate'):
+            # Serve only the website assets, never private model/cache/source paths.
+            if p.path not in ('/','/index.html','/local-translation.js','/translation-worker.js','/sw.js'):
+                return self.reply(404,{'error':'Not found'})
             return super().do_GET()
+        if not self.origin_allowed():return self.reply(403,{'error':'Origin not allowed'})
         try:
             url = parse_qs(p.query)['url'][0]
             if len(url) > 90000 or not allowed(url):
@@ -116,7 +198,7 @@ class Handler(SimpleHTTPRequestHandler):
             return self.reply(200, cached[1])
         wait = remaining(host)
         if wait:
-            return self.reply(503, {'error': f'Provider cooling down ({wait}s); try a local pack',
+            return self.reply(503, {'error': f'Provider cooling down ({wait}s); try the LinguaFlow server engine',
                                     'provider': host, 'retryAfter': wait}, wait)
         if not SLOTS.acquire(blocking=False):
             return self.reply(503, {'error':'Translation server busy; retry shortly', 'retryAfter':2}, 2)

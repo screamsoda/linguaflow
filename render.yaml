@@ -3,9 +3,11 @@ services:
     name: linguaflow
     runtime: python
     plan: free
-    buildCommand: python -m py_compile server.py
+    buildCommand: python -m pip install -r requirements.txt && python server_models.py --bootstrap && python -m py_compile server.py
     startCommand: python server.py
     healthCheckPath: /api/health
     envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.11
       - key: LF_ALLOWED_ORIGINS
         value: https://screamsoda.github.io

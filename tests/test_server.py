@@ -1,0 +1,100 @@
+"""Offline regression suite: mocked inference and blocked providers, real HTTP server."""
+import sys, unittest, threading, json, tempfile, zipfile, urllib.request, urllib.error
+from pathlib import Path
+from unittest.mock import patch, MagicMock
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+import server, server_models as m
+
+class Tests(unittest.TestCase):
+    def setUp(self):
+        server.MODEL_CACHE.clear()
+        server.CACHE.clear()
+        server.COOLDOWN.clear()
+        self.http=server.ThreadingHTTPServer(('127.0.0.1',0),server.Handler)
+        self.thread=threading.Thread(target=self.http.serve_forever,daemon=True);self.thread.start()
+        self.base='http://127.0.0.1:'+str(self.http.server_port)
+    def tearDown(self):
+        self.http.shutdown();self.http.server_close()
+    def request(self,path,body=None,origin='https://screamsoda.github.io',method=None):
+        headers={'Origin':origin}
+        if body is not None:headers['Content-Type']='application/json';body=json.dumps(body).encode()
+        req=urllib.request.Request(self.base+path,data=body,headers=headers,method=method)
+        try:r=urllib.request.urlopen(req,timeout=10)
+        except urllib.error.HTTPError as e:r=e
+        with r:
+            data=r.read()
+            return r.status,json.loads(data) if data and r.headers.get_content_type()=='application/json' else data,dict(r.headers)
+    def online(self,q='The dog is sleeping.',f='en',t='es',**kw):
+        return self.request('/api/online',{'text':q,'source':f,'target':t,**kw})
+    def test_health_diagnostics_and_cors(self):
+        status,obj,_=self.request('/api/health')
+        self.assertEqual((status,obj['version']),(200,'2.5.7'))
+        self.assertEqual(self.request('/api/diagnostics')[1]['serverEngine']['directDirections'],len(m.MANIFEST))
+        self.assertEqual(self.request('/api/online',method='OPTIONS')[0],204)
+        self.assertEqual(self.request('/api/online',method='OPTIONS',origin='https://other.example')[0],403)
+    def test_online_independent_of_provider(self):
+        with patch.object(m,'translate',return_value='El perro está durmiendo.') as infer,patch.object(server,'build_opener',side_effect=AssertionError('External provider should not run')):
+            a=self.online();b=self.online();c=self.online(diagnostic=True)
+            self.assertEqual(a[1]['engine'],'LinguaFlow server (Argos)')
+            self.assertEqual(a[1]['translation'],'El perro está durmiendo.')
+            self.assertEqual(a[2]['Access-Control-Allow-Origin'],'https://screamsoda.github.io')
+            self.assertTrue(b[1]['cached'])
+            self.assertEqual(c[0],200)
+            self.assertEqual(infer.call_count,2)
+    def test_prepare_busy_unsupported(self):
+        for code,expected in [('preparing',202),('busy',503),('unsupported',422),('unavailable',503)]:
+            with self.subTest(code=code),patch.object(m,'translate',side_effect=m.ModelError('mock',code)):
+                status,res,_=self.online()
+                self.assertEqual((status,res['code']),(expected,code))
+    def test_bad_request_and_private_paths(self):
+        self.assertEqual(self.online(q='')[0],400)
+        self.assertEqual(self.request('/api/online',{'text':'hello','source':'en','target':'es'},origin='https://bad.example')[0],403)
+        self.assertEqual(self.request('/server.py')[0],404)
+        self.assertEqual(self.request('/.lf-server-models/bootstrap-verified.json')[0],404)
+        self.assertEqual(self.request('/server-models.json',method='HEAD')[0],404)
+    def test_external_rate_limit(self):
+        url='https://api.mymemory.translated.net/get?q=hello&langpair=en%7Ces'
+        mock=MagicMock();mock.open.return_value.__enter__.return_value.read.return_value=b'{"responseStatus":429,"responseDetails":"quota"}'
+        path='/api/translate?url='+urllib.parse.quote(url,safe='')
+        with patch.object(server,'build_opener',return_value=mock):
+            self.assertEqual(self.request(path)[0],429)
+            self.assertEqual(self.request(path)[0],503)
+            self.assertEqual(mock.open.call_count,1)
+
+class ModelTests(unittest.TestCase):
+    def test_routes(self):
+        self.assertEqual(m.route('en','es'),[('en','es')]);self.assertEqual(m.route('es','en'),[('es','en')])
+        self.assertEqual(m.route('fr','de'),[('fr','en'),('en','de')])
+        self.assertEqual(m.route('en','zh-TW'),[('en','zt')])
+        self.assertEqual(m.route('tl','en'),[('tl','en')])
+        with self.assertRaises(m.ModelError):m.route('as','en')
+    def make_zip(self,p,unsafe=False):
+        with zipfile.ZipFile(p,'w') as z:
+            z.writestr('pair/metadata.json',json.dumps({'from_code':'en','to_code':'es'}))
+            z.writestr('pair/sentencepiece.model','test tokenizer')
+            z.writestr('pair/model/model.bin','test model')
+            z.writestr('pair/model/config.json','{}')
+            z.writestr('pair/stanza/metadata.json','{}')
+            if unsafe:z.writestr('../escaped.py','unexpected')
+    def test_safe_extract(self):
+        with tempfile.TemporaryDirectory() as td:
+            p=Path(td);archive=p/'model.zip'
+            self.make_zip(archive)
+            m.extract_model(archive,p/'ok','en','es')
+            self.assertTrue((p/'ok/model/model.bin').is_file())
+            self.assertFalse((p/'ok/stanza').exists())
+            self.make_zip(archive,True)
+            with self.assertRaises(m.ModelError):m.extract_model(archive,p/'bad','en','es')
+            self.assertFalse((p/'escaped.py').exists())
+    def test_translation_batch(self):
+        tr=MagicMock();tr.translate_batch.return_value=[MagicMock(hypotheses=[['hola','mundo']])]
+        sp=MagicMock();sp.encode.return_value=['hello','world'];sp.decode.return_value='hola mundo'
+        with patch.object(m,'_load',return_value=(tr,sp,'')),patch.object(m,'ensure_route',return_value=[('en','es')]):
+            self.assertEqual(m.translate('hello world','en','es'),'hola mundo')
+            self.assertEqual(tr.translate_batch.call_args.args[0],[['hello','world']])
+    def test_model_urls(self):
+        f=m.MANIFEST['en>es']['file']
+        self.assertTrue(m.permitted_url(m.PRIMARY+f,f))
+        self.assertFalse(m.permitted_url('https://evil.example/'+f,f))
+        self.assertFalse(m.permitted_url(m.PRIMARY+f+'?x=1',f))
+if __name__=='__main__':unittest.main()
