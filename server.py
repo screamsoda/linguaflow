@@ -1,47 +1,177 @@
+"""LinguaFlow same-origin/approved-origin translation proxy (no API keys)."""
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from urllib.parse import urlsplit, parse_qs
 from urllib.request import build_opener, HTTPRedirectHandler, Request
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from pathlib import Path
-import json, os, webbrowser, threading
-VERSION='2.5.5'
-ALLOWED={('translate.googleapis.com','/translate_a/single'),('translate.google.com','/translate_a/single'),('api.mymemory.translated.net','/get')}
+from threading import Lock, BoundedSemaphore
+from collections import OrderedDict
+from email.utils import parsedate_to_datetime
+import json, os, time, webbrowser, threading
+
+VERSION = '2.5.6'
+ALLOWED = {('translate.googleapis.com', '/translate_a/single'),
+           ('translate.google.com', '/translate_a/single'),
+           ('api.mymemory.translated.net', '/get')}
+DEFAULT_ORIGIN = 'https://screamsoda.github.io'
+LOCK = Lock()
+COOLDOWN = {}
+SLOTS = BoundedSemaphore(8)
+# Successful small responses are held in memory only, never stored on disk.
+CACHE = OrderedDict()
+CACHE_LIMIT = 256
+CACHE_TTL = 600
+
 def allowed(url):
-    u=urlsplit(url)
-    return u.scheme=='https' and (u.netloc,u.path) in ALLOWED
+    u = urlsplit(url)
+    return u.scheme == 'https' and (u.netloc, u.path) in ALLOWED and not u.fragment
+
+def provider(url):
+    return urlsplit(url).hostname
+
+def remaining(host):
+    with LOCK:
+        return max(0, int(COOLDOWN.get(host, 0) - time.monotonic() + .999))
+
+def cool(host, seconds):
+    with LOCK:
+        COOLDOWN[host] = max(COOLDOWN.get(host, 0), time.monotonic() + seconds)
+
+def retry_delay(value, default=120):
+    try:
+        try:
+            seconds = int(value)
+        except (TypeError, ValueError):
+            seconds = int(parsedate_to_datetime(value).timestamp() - time.time())
+        return max(5, min(86400, seconds))
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+class BlockedRedirect(Exception):
+    pass
+
 class SafeRedirect(HTTPRedirectHandler):
-    def redirect_request(self,req,fp,code,msg,headers,newurl):
-        if not allowed(newurl): raise ValueError('Unsupported provider redirect')
-        return super().redirect_request(req,fp,code,msg,headers,newurl)
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not allowed(newurl):
+            # Do not follow consent, CAPTCHA, sign-in, arbitrary, or internal URLs.
+            raise BlockedRedirect('Provider blocked the cloud server or requested a consent/sign-in page')
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
 class Handler(SimpleHTTPRequestHandler):
     def end_headers(self):
-        origin=self.headers.get('Origin',''); origins=os.environ.get('LF_ALLOWED_ORIGINS','').split(',');
-        if origin and origin in [x.strip() for x in origins]: self.send_header('Access-Control-Allow-Origin',origin); self.send_header('Vary','Origin')
-        self.send_header('Cache-Control','no-store'); super().end_headers()
-    def reply(self,status,obj):
-        data=json.dumps(obj,ensure_ascii=False).encode('utf-8')
-        self.send_response(status); self.send_header('Content-Type','application/json; charset=utf-8'); self.send_header('Content-Length',str(len(data))); self.end_headers(); self.wfile.write(data)
-    def do_GET(self):
-        p=urlsplit(self.path)
-        if p.path=='/api/health': return self.reply(200,{'app':'LinguaFlow Web','version':VERSION})
-        if p.path not in ('/api/translate','/translate'): return super().do_GET()
+        origin = self.headers.get('Origin', '')
+        origins = {x.strip() for x in os.environ.get('LF_ALLOWED_ORIGINS', DEFAULT_ORIGIN).split(',')}
+        if origin and origin in origins:
+            self.send_header('Access-Control-Allow-Origin', origin)
+            self.send_header('Access-Control-Expose-Headers', 'Retry-After')
+            self.send_header('Vary', 'Origin')
+        self.send_header('Cache-Control', 'no-store')
+        super().end_headers()
+
+    def reply(self, status, obj, retry=None):
+        data = json.dumps(obj, ensure_ascii=False).encode('utf-8')
+        self.send_response(status)
+        self.send_header('Content-Type', 'application/json; charset=utf-8')
+        self.send_header('Content-Length', str(len(data)))
+        if retry is not None:
+            self.send_header('Retry-After', str(retry))
+        self.end_headers()
         try:
-            url=parse_qs(p.query)['url'][0]
-            if not allowed(url): return self.reply(400,{'error':'Provider not allowed'})
-            with build_opener(SafeRedirect()).open(Request(url,headers={'User-Agent':'Mozilla/5.0','Accept':'application/json'}),timeout=20) as r:
-                data=r.read(2000001)
-            if len(data)>2000000: raise ValueError('Provider response too large')
-            try: obj=json.loads(data)
-            except (ValueError,UnicodeError): return self.reply(502,{'error':'Provider returned non-JSON content'})
+            self.wfile.write(data)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def fail(self, host, status, message, seconds=None):
+        if seconds:
+            cool(host, seconds)
+        return self.reply(status, {'error': message, 'provider': host,
+                                   'retryAfter': seconds or 0}, seconds)
+
+    def do_GET(self):
+        p = urlsplit(self.path)
+        if p.path == '/api/health':
+            return self.reply(200, {'app': 'LinguaFlow Web', 'version': VERSION})
+        if p.path == '/api/diagnostics':
+            return self.reply(200, {'version': VERSION,
+                'providers': {host: {'cooldownSeconds': remaining(host)}
+                              for host, _ in sorted(ALLOWED)}})
+        if p.path not in ('/api/translate', '/translate'):
+            return super().do_GET()
+        try:
+            url = parse_qs(p.query)['url'][0]
+            if len(url) > 90000 or not allowed(url):
+                return self.reply(400, {'error':'Provider or request not allowed'})
+        except (KeyError, ValueError, IndexError):
+            return self.reply(400, {'error':'Invalid translation request'})
+        host = provider(url)
+        now = time.monotonic()
+        with LOCK:
+            cached = CACHE.get(url)
+            if cached and now - cached[0] < CACHE_TTL:
+                CACHE.move_to_end(url)
+            elif cached:
+                del CACHE[url]
+                cached = None
+        if cached:
+            return self.reply(200, cached[1])
+        wait = remaining(host)
+        if wait:
+            return self.reply(503, {'error': f'Provider cooling down ({wait}s); try a local pack',
+                                    'provider': host, 'retryAfter': wait}, wait)
+        if not SLOTS.acquire(blocking=False):
+            return self.reply(503, {'error':'Translation server busy; retry shortly', 'retryAfter':2}, 2)
+        try:
+            with build_opener(SafeRedirect()).open(Request(url, headers={
+                'User-Agent':'Mozilla/5.0', 'Accept':'application/json'}), timeout=12) as r:
+                data = r.read(2000001)
+            if len(data) > 2000000:
+                return self.fail(host, 502, 'Provider response too large')
+            try:
+                obj = json.loads(data)
+            except (ValueError, UnicodeError):
+                return self.fail(host, 502, 'Provider returned non-JSON content', 90)
+            if host == 'api.mymemory.translated.net':
+                status = str(obj.get('responseStatus','')) if isinstance(obj,dict) else ''
+                details = str(obj.get('responseDetails','')) if isinstance(obj,dict) else ''
+                warning = str((obj.get('responseData') or {}).get('translatedText','')) if isinstance(obj,dict) and isinstance(obj.get('responseData'),dict) else ''
+                if status in ('429','403') or any(term in details.lower() for term in ('quota','too many requests','usage limit','daily limit')) or warning.upper().startswith('MYMEMORY WARNING:'):
+                    return self.fail(host, 429, 'MyMemory quota/rate limit reached', 900)
+                if status != '200':
+                    return self.reply(502, {'error':'MyMemory: '+(details[:180] or 'Invalid response')})
+            if len(data) <= 32768 and len(url) <= 4096:
+                with LOCK:
+                    CACHE[url] = (time.monotonic(), obj)
+                    CACHE.move_to_end(url)
+                    while len(CACHE) > CACHE_LIMIT:
+                        CACHE.popitem(last=False)
             return self.reply(200,obj)
-        except HTTPError as e: return self.reply(e.code,{'error':'Provider HTTP '+str(e.code)})
-        except Exception as e: return self.reply(502,{'error':str(e)})
-    def log_message(self,fmt,*args): pass
-if __name__=='__main__':
+        except BlockedRedirect as e:
+            return self.fail(host,503,str(e),300)
+        except HTTPError as e:
+            if e.code == 429:
+                return self.fail(host,429,'Provider HTTP 429 (rate limit)',retry_delay(e.headers.get('Retry-After'),900))
+            if e.code in (403, 404, 408, 500, 502, 503, 504):
+                return self.fail(host,e.code,'Provider HTTP '+str(e.code),90)
+            return self.fail(host,e.code,'Provider HTTP '+str(e.code))
+        except (URLError, TimeoutError, OSError):
+            return self.fail(host,502,'Provider network connection failed',90)
+        except Exception:
+            return self.fail(host,502,'Provider request failed',60)
+        finally:
+            SLOTS.release()
+
+    def log_message(self, fmt, *args):
+        pass
+
+if __name__ == '__main__':
     os.chdir(Path(__file__).resolve().parent)
-    try: server=ThreadingHTTPServer(('0.0.0.0' if os.environ.get('PORT') else '127.0.0.1',int(os.environ.get('PORT','8766'))),Handler)
-    except OSError as e: raise SystemExit('Cannot start LinguaFlow: '+str(e)+'; close the previous server first.')
-    url='http://127.0.0.1:8766/'
+    try:
+        server = ThreadingHTTPServer(('0.0.0.0' if os.environ.get('PORT') else '127.0.0.1',
+                                      int(os.environ.get('PORT','8766'))),Handler)
+    except OSError as e:
+        raise SystemExit('Cannot start LinguaFlow: '+str(e)+'; close the previous server first.')
+    url = 'http://127.0.0.1:8766/'
     print('LinguaFlow Web '+VERSION+' — '+url,flush=True)
-    if not os.environ.get('PORT'): threading.Timer(.3,lambda:webbrowser.open(url)).start()
+    if not os.environ.get('PORT'):
+        threading.Timer(.3,lambda:webbrowser.open(url)).start()
     server.serve_forever()

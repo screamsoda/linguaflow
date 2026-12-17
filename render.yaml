@@ -8,4 +8,4 @@ services:
     healthCheckPath: /api/health
     envVars:
       - key: LF_ALLOWED_ORIGINS
-        sync: false
+        value: https://screamsoda.github.io
