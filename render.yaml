@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: linguaflow
+    runtime: python
+    plan: free
+    buildCommand: python -m py_compile server.py
+    startCommand: python server.py
+    healthCheckPath: /api/health
+    envVars:
+      - key: LF_ALLOWED_ORIGINS
+        sync: false
