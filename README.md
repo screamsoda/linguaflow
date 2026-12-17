@@ -1,176 +1,193 @@
-# LinguaFlow Web 2.5.10 — natural neural speech
+# LinguaFlow Web 2.5.11 — faster voice playback and expanded translation
 
-## Upgrade existing Render/GitHub deployment
+## Upgrade the existing GitHub / Render deployment
 
-Extract the ZIP and upload ALL files inside, replacing older files in the root
-of screamsoda/linguaflow. The new neural_speech.py and updated server.py, server_models.py,
-speech-playback.js, index.html, sw.js, requirements.txt and other files are required.
-Keep the existing Render configuration:
+1. Extract this ZIP. Upload every extracted file (not the ZIP itself) to the
+   same root of screamsoda/linguaflow, replacing the previous release.
+2. Keep the current Render service and existing settings:
+   - PYTHON_VERSION=3.12.11
+   - LF_ALLOWED_ORIGINS=https://screamsoda.github.io
+   - Build Command:
+     python -m pip install -r requirements.txt && python server_models.py --bootstrap && python -m py_compile server.py
+   - Start Command: python server.py
+   - Health Check Path: /api/health
+3. Wait for Render to deploy. Preparing new translation packs and voices
+   may take considerably longer, especially OPUS archive conversion.
+   No API key or browser/phone language pack is required. The weights are
+   downloaded only to the server, not included in the source ZIP.
+4. Check https://linguaflow-nx3y.onrender.com/api/health for version 2.5.11.
+   Then reload https://screamsoda.github.io/linguaflow/ with Ctrl+Shift+R.
+   The GitHub and Render versions must both be current.
 
-- PYTHON_VERSION=3.12.11
-- LF_ALLOWED_ORIGINS=https://screamsoda.github.io
-- Build Command:
-  python -m pip install -r requirements.txt && python server_models.py --bootstrap && python -m py_compile server.py
-- Start Command: python server.py
-- Health Check Path: /api/health
+## Translation changes
 
-Render prepares models ON THE SERVER, not in your browser. This build
-pre-provisions 14 physical directions, including Spanish, Hindi, Marathi,
-Assamese, Bulgarian, Bengali and Simplified Chinese, in both directions.
-Traditional Chinese uses the same Chinese model with OpenCC script
-conversion. Build logs test both Chinese forms and other preinstalled pairs.
-The build retains 2.5.9's translation checks, basic speech checks and
-romanization checks. Then it downloads the five pinned neural voice packages
-(roughly 470 MB total) and checks real non-silent WAV synthesis for each.
-These downloads are **on Render**, not your PC or phone. No keys are required.
-Each voice has its own test and status; an optional neural voice failure is
-logged as a warning and will not break the working translation deployment.
-Check Render build logs for PASS neural speech for mr, as, bn, bg and tl,
-or WARNING for a failure. Build time may be longer. Do not upload model
-weight files to GitHub.
+- English-to-Marathi now uses a pinned, compact Paar Indic translation model
+  (17.7 MB int8 weights) rather than the old 2019 OPUS-MT model, which
+  returned a KDE-style @ action artifact. Its beam search is slightly wider.
+  The server detects obvious corpus markup, empty output, excessive repeated
+  tokens and obviously wrong-script prose, retries with constrained decoding,
+  and rejects remaining artifacts instead of showing or speaking them.
+  This is not a guarantee of semantic correctness. Android may select a
+  completely different translation engine; exact wording will differ.
+- New server routes:
+  - English → Tamil / Gujarati: Paar, distilled from IndicTrans2.
+  - Tamil → English: Helsinki-NLP OPUS-MT dra-eng.
+  - Gujarati → English: Helsinki-NLP OPUS-MT inc-eng, sharing the existing
+    physical model used for Assamese → English. No duplicate weights.
+  - English ↔ Khmer: experimental Helsinki-NLP eng-mkh/mkh-eng, using the
+    native Khmer target prefix >>khm<< on the forward route.
+  - Other source/target pairs can pivot through English when both directions
+    are available. Pivoting can lose meaning.
+- Published Khmer OPUS-MT benchmarks are notably weak. The small model is
+  selected to fit the present server; it is not a production-quality Khmer
+  translator. A more capable Khmer model likely needs a different runtime
+  or larger server. The app labels these routes as experimental in results
+  and audit. Do not rely on Khmer translations for consequential content.
+- During build the original core translation tests must pass. The six new
+  directions are downloaded and tested individually with meaning keywords.
+  If a new optional check fails, the rest of the app still deploys. It
+  reports the failed direction in build logs and Check server language
+  support. The user's actual Marathi phrase, "testing speech all the time",
+  also runs through the model in the build with no canned answer. A possible
+  human reference is "सतत बोलण्याची चाचणी घेणे" (testing speech continuously).
+  Do not assume matching script implies matching meaning.
+- If necessary, LF_FAST_INDIC=0 restores the old forward models for entries
+  with an older fallback. Tamil and Gujarati have no such old entries and
+  retain Paar. There is no need to change this environment variable normally.
+- Established translation paths and Chinese/Indic romanization remain.
+  All 79 UI languages are audited. There are 52 selections (including
+  English and the two Chinese script choices) with a server route, subject
+  to model availability. Other languages may still need external providers,
+  and Google/MyMemory can block or rate-limit cloud IPs. No external-provider
+  cooldown bypass is attempted.
 
-Once live, verify https://linguaflow-nx3y.onrender.com/api/health returns
-version 2.5.10, then hard-refresh https://screamsoda.github.io/linguaflow/
-(Ctrl+Shift+R). Settings → Translation settings → Online only requires no
-browser language packs or API keys. Under Speech playback, keep Voice
-preference at Natural / automatic. Make sure Require on-device speech and
-local playback voices is unchecked. Click Check natural voice status;
-the five models should each show Ready if the build succeeded. Select each
-language and click Listen to sample; the button toggles stop. The app displays
-the voice engine in use. Try translating a fresh sentence and Listen or
-Translate & Speak. No extra Build Command or environment variable is needed.
+## Neural speech and speed
 
-If a browser reports Unknown endpoint, the updated client checks the Render
-version and tries /api/tts as an alternate endpoint only on the current
-backend. Both endpoints return actual waveform bytes and the engine name.
-Deploy the new server and web files together. If an old cached page remains,
-refresh after GitHub Pages and Render both finish. The speech capability
-endpoint is https://linguaflow-nx3y.onrender.com/api/speech (GET).
+The five 2.5.10 models remain: MMS Assamese, Bengali, Marathi; Piper Bulgarian
+and experimental Filipino. Added Piper Arabic (Kareem, Jordan), Vietnamese
+(VAIS1000), Tamil, Gujarati and an experimental Khmer MMS voice (10 targeted
+languages). The Piper runtime is 1.5.0; these newer voices need at least 1.5.
 
-## Changes
+- Instead of constructing an ONNX voice model anew for each utterance, the
+  server retains one isolated voice worker for up to 90 seconds between
+  requests. It processes one request at a time; switching voice or loading a
+  large translation model releases it. Container memory checks may also evict
+  a voice. Small translation models can coexist with a warm voice only when
+  conservative memory headroom allows. Neither inference engine runs at the
+  same time. This is intended to reduce the next utterance's model-loading
+  delay without storing every language model in RAM.
+- Repeated audio is also cached in bounded RAM on the server and in the
+  browser session (five-minute expiry; 4 MiB each). No disk audio cache or
+  mandatory downloading of speech models. Playback controls (stop, pause,
+  resume, speed) stay functional across the app.
+- First speech after switching languages, idle expiry, or server wakeup
+  may still be slow. Free Render CPU and memory can limit both synthesis
+  and model retention. This release does not promise a particular latency.
+- Playback status shows "ready in ... s", cold/warm/cached, model loading
+  time (if applicable), and inference time. Render logs separately report
+  model loading and synthesis times (no user text in runtime logs).
+- If free-server memory pressure causes restarts, first use the matching
+  browser/system voice preference, or set LF_KEEP_VOICE_WARM=0 to revert
+  to one isolated synthesis process per request. A larger Render instance
+  or local CPU deployment may be required for consistently low latency.
+- Natural / automatic: neural server voices for these ten languages when
+  verified; browser/system voices first for others. Neural failure is not
+  silently replaced with synthetic eSpeak.
+- Fast / prefer matching browser voice: uses a matching device/browser
+  voice first; falls back to the appropriate server voice when unavailable
+  or a native attempt ends prematurely. Browser voices vary in quality.
+- Browser or system voice only: no server speech. Basic server voice:
+  explicitly uses the less-natural eSpeak engine where supported.
+  Offline/strict local speech always uses local system voices.
+- Build checks generate two utterances using the persistent voice worker
+  per language and mark support only after real non-silent WAV output.
+  A single failed optional voice won't prevent the translation site from
+  deploying. Check logs for PASS neural speech / WARNING.
+- Audio quality, native pronunciation and latency on Render require actual
+  listening/time tests. Tagalog uses Indonesian phonemization; Khmer voice
+  is a community MMS fine-tune. Some models have noncommercial licenses;
+  the model cards and notices are stored during download.
 
-- Neural MMS voices for Assamese, Bengali and Marathi (native-script
-  tokenization), and Piper for Bulgarian and Tagalog. In Natural / automatic
-  mode the five use these server voices even if a basic local voice exists;
-  other languages retain matching browser-voice-first playback. Natural
-  voice failures are explicit, not silently replaced with robotic eSpeak.
-  System voice only and Basic server voice are opt-in alternatives.
-- Tagalog uses an experimental Filipino audiobook voice based on Indonesian
-  phonemization, so some pronunciation, especially mixed Tagalog/English,
-  may be imperfect. MMS is trained on particular speech corpora and quality
-  varies. Native-speaker listening tests are still needed.
-- Natural voices run in isolated CPU processes one at a time; idle translation
-  models are released before neural synthesis, and short repeat audio is
-  cached in a bounded in-memory cache. Long passages play in small chunks.
-  This protects memory but can require reloading translation models; Render's
-  free 512 MB RAM/limited CPU can still be too small or slow. If logs show
-  exit -9, memory exhaustion, or timeouts, use a matching system voice or
-  a larger server, rather than assuming natural speech is working.
-- Shared Listen/Stop, pause/resume and speed controls are retained. Neural
-  audio gets the requested playback speed in the browser with pitch preservation.
-  Offline or strict local speech mode never contacts the speech server.
-  Online speech sends text to your Render service, not to a hosted TTS API.
-- Pinyin with tones using pypinyin for both Chinese forms. Server includes
-  romanization with translation responses and offers /api/romanize for
-  source text or preexisting lessons. Bengali/Assamese get approximate
-  spelling romanization, Hindi/Marathi retain Devanagari mapping, Japanese
-  uses approximate Hepburn-style pykakasi, other scripts use broad AnyAscii
-  approximate spelling. Not a native pronunciation guarantee (Arabic short
-  vowels, Indic inherent vowels, contextual readings may be imperfect).
-  English and Latin-only text do not receive repetitive romanization.
-- Traditional Chinese converted from/to Simplified Chinese using OpenCC,
-  rather than separate poor-quality zt model. A bounded length and loop
-  detector rejects pathological generations and retries with constrained
-  beam search. Script conversion is not Taiwan-localized terminology.
-- Compact 17.7 MB int8 Paar models for English → Assamese, Hindi and
-  Bengali replace bigger forward models by default to reduce model startup
-  and CPU work. Public repositories pinned to commits, only CT2 data and
-  license files, no remote code or token. Assamese → English uses
-  Helsinki-NLP multilingual OPUS-MT; quality may be limited. If a compact
-  model causes deployment or quality issues, set LF_FAST_INDIC=0 in
-  Render and redeploy to use the original Argos/OPUS-MT models. The
-  multilingual Assamese forward backup then uses >>asm<< and has low
-  accuracy. Other previously tested language models remain unchanged.
-- Faster short-text inference via bounded generation, larger per-request
-  text limit to reduce round trips, built-in int8 CPU packed GEMM default
-  and pre-provisioning. If Render reports excessive memory, set
-  CT2_PACKED_GEMM=0 and redeploy. Total/server processing time appears
-  in the main translation. Try two different sentences consecutively in
-  the same direction (not a cached sentence). Free CPU may remain slow.
+## Recommended tests
 
-## Coverage and limitations
+- In Settings → Translation settings, select Online only (no device packs).
+  Verify Test connection and Check server language support. Check both English
+  directions for Tamil, Gujarati and Khmer individually. Khmer is experimental.
+- Translate "testing speech all the time" to Marathi. Compare its meaning
+  with the reference above, not Android's exact phrasing; it must not contain
+  @ action or UI placeholders.
+- In Settings → Speech playback, select Natural / automatic, uncheck Require
+  on-device speech, and click Check natural voice status (ten entries).
+  Listen to samples. Switch to Arabic and Vietnamese and translate new phrases.
+- For timing, translate and listen to a short sentence, then immediately
+  translate and listen to a DIFFERENT sentence in the same language.
+  Look at cold/warm, model load, synthesis and total time above the result.
+  Listen to the same sentence again to check the audio cache. A cache hit
+  cannot establish how fast a new utterance is.
+- Repeat with Fast / prefer matching browser voice if the natural cloud
+  voice is too slow. Use the pronunciation you prefer. Stop should cancel
+  playback and pending browser requests; an already-running server worker
+  may finish the initiated synthesis.
+- Direct health/diagnostic pages:
+  https://linguaflow-nx3y.onrender.com/api/health
+  https://linguaflow-nx3y.onrender.com/api/diagnostics
+  https://linguaflow-nx3y.onrender.com/api/speech
 
-All 79 UI languages are audited against the model catalog. Independent
-translation available for 49 selections including English and both
-Chinese scripts. 30 selections, including Khmer, still depend on Google/
-MyMemory external fallbacks, which may not accept requests from Render.
-The capability check reports installed models, models to prepare on first
-use and external-fallback-only routes, in each direction. Pivoting via
-English can lower quality. One active model is retained in memory; disk
-use is bounded at 4 GiB. Speech recognition still depends on the browser;
-Neither eSpeak nor neural synthesis adds Assamese speech recognition. The voice
-audit shows separate verified neural and basic voice availability.
-Cold starts, downloads and limited free CPU may still take many seconds.
-A faster host or local server is required for reliably low latency.
+## Tests and deployment limits
 
-## Tests
-
-Local regression checks use mocked external/native model dependencies:
+Local regression checks:
     python -m unittest discover -s tests -v
     node tests/test_client.cjs
     node tests/test_speech.cjs
 
-Deployment smoke checks perform real translation inference and basic and
-neural WAV synthesis. The new weights/native speech engines were not accessible
-in the development environment. 21 Python unit/HTTP tests, both JavaScript
-regression suites, and inline script syntax checks passed. Actual Render
-CPU/memory, pronunciation, audio playback and translation semantics are pending
-deployment/device verification. A script check alone
-does not establish correct translation.
+25 Python tests and both JS suites passed, including actual mock child
+process audio framing, worker reuse, memory guard, audio cache, markup
+retry, bidirectional routes, offline isolation and playback cancellation.
+All inline scripts checked for valid syntax. Test WAV and mocked
+translations verify plumbing, not actual linguistic quality or runtime
+latency. The new model weights/native inference libraries could not be
+run in this environment. Render build checks must verify real models.
+If a voice or new route fails only its own optional smoke test, inspect
+Render's warning logs rather than assuming every language is now ready.
 
-For optional Windows local operation (not needed for Render), run
-START_WINDOWS.bat with Python installed. To use independent local engines
-instead of Render, install dependencies and bootstrap with Python 3.12
-in the extracted folder. Unlike online mode, this downloads model files
-onto your computer. Browser OCR and other learning features remain.
+For local Windows operation, optional START_WINDOWS.bat uses Python. To run
+independent engines locally, install dependencies and bootstrap with Python
+3.12, which downloads weights to that computer instead of Render.
+Speech recognition continues to depend on the browser recognizer, distinct
+from neural speech synthesis. Romanization remains approximate in several
+scripts and is omitted for Latin-only text.
 
-## Sources and licenses
+## Model credits
 
-- Helsinki-NLP OPUS-MT: https://huggingface.co/Helsinki-NLP/opus-mt-inc-en
-  https://huggingface.co/Helsinki-NLP/opus-mt-en-inc
-  https://huggingface.co/Helsinki-NLP/opus-mt-en-mr
-  https://huggingface.co/Helsinki-NLP/opus-mt-mr-en
-- Udgam Labs Paar (Apache-2.0):
+- Paar (Udgam Labs, Apache-2.0): https://huggingface.co/collections/udgamlabs/paar
+  https://huggingface.co/udgamlabs/Paar-en-mr
+  https://huggingface.co/udgamlabs/Paar-en-ta
+  https://huggingface.co/udgamlabs/Paar-en-gu
   https://huggingface.co/udgamlabs/Paar-en-as
   https://huggingface.co/udgamlabs/Paar-en-hi
   https://huggingface.co/udgamlabs/Paar-en-bn
-  Trained using IndicTrans2 generated targets (Gala et al., 2023,
-  arXiv:2305.16307); model LICENSE and NOTICE are downloaded.
-- Argos: https://github.com/argosopentech/argos-translate
-- eSpeak NG: https://github.com/espeak-ng/espeak-ng (GPL-3.0);
-  espeakng-loader installs native shared library and voice data on Render.
-- OpenCC: https://pypi.org/project/opencc-python-reimplemented/
-- pypinyin: https://pypi.org/project/pypinyin/
-- AnyAscii: https://pypi.org/project/anyascii/
-- pykakasi: https://pypi.org/project/pykakasi/
-
-### New voice source and license notices (personal/noncommercial use)
-
-- Meta MMS-TTS, ONNX exports by naklitechie: Assamese (asm), Bengali (ben),
-  Marathi (mar). CC BY-NC 4.0; upstream models and attribution:
-  https://huggingface.co/facebook/mms-tts-asm
-  https://huggingface.co/facebook/mms-tts-ben
-  https://huggingface.co/facebook/mms-tts-mar
+  Distilled from IndicTrans2 (Gala et al., 2023, arXiv:2305.16307).
+- Helsinki-NLP OPUS-MT / Tatoeba (Apache-2.0):
+  https://huggingface.co/Helsinki-NLP/opus-mt-inc-en
+  https://huggingface.co/Helsinki-NLP/opus-mt-dra-en
+  https://huggingface.co/Helsinki-NLP/opus-mt-en-mkh
+  https://huggingface.co/Helsinki-NLP/opus-mt-mkh-en
+  https://huggingface.co/Helsinki-NLP/opus-mt-en-mr
+  https://huggingface.co/Helsinki-NLP/opus-mt-mr-en
+- Argos Translate: https://github.com/argosopentech/argos-translate
+- Meta MMS-TTS, native-script ONNX exports by naklitechie (CC BY-NC 4.0):
   https://huggingface.co/naklitechie/mms-tts-as-ONNX
   https://huggingface.co/naklitechie/mms-tts-bn-ONNX
   https://huggingface.co/naklitechie/mms-tts-mr-ONNX
-- Piper Bulgarian Dimitar: https://huggingface.co/rhasspy/piper-voices/tree/main/bg/bg_BG/dimitar/medium
-  Model card identifies CC0 dataset. Piper runtime GPL-3.0-or-later.
-- Ihor Shevchuk Filipino voice: https://huggingface.co/IhorShevchuk/piper-voice-tl-filipino
-  CC BY-NC-SA 4.0; audiobook data Ridhesh Bhati, filipino-tts-10k (CC BY 4.0),
-  base Indonesian news_tts medium. Experimental Tagalog phonemization.
-- Runtime: https://github.com/OHF-Voice/piper1-gpl and
-  https://github.com/microsoft/onnxruntime. Model cards are downloaded
-  together with the models; the source ZIP contains no third-party weights.
-  The noncommercial models are appropriate for personal learning; review
-  their licenses before any commercial use.
+- Khmer MMS: KrorngAI/Meta AI, ONNX export by VanNet2003, CC BY-NC 4.0:
+  https://huggingface.co/VanNet2003/mms-tts-khm-onnx
+- Piper voice repository: https://huggingface.co/rhasspy/piper-voices
+  Bulgarian Dimitar (CC0 dataset), Arabic Kareem (see dataset/model card),
+  Vietnamese VAIS1000 (CC BY 4.0 dataset), Tamil & Gujarati Google voice
+  (see model cards and dataset terms). Runtime GPL-3.0-or-later.
+- Filipino Piper voice CC BY-NC-SA 4.0, Ihor Shevchuk, Ridhesh Bhati data:
+  https://huggingface.co/IhorShevchuk/piper-voice-tl-filipino
+- Piper runtime: https://github.com/OHF-Voice/piper1-gpl
+- ONNX Runtime: https://github.com/microsoft/onnxruntime
+- eSpeak NG: https://github.com/espeak-ng/espeak-ng (GPL-3.0)
+- OpenCC, pypinyin, pykakasi, AnyAscii (see package license notices).

@@ -16,11 +16,12 @@ MANIFEST = json.loads((ROOT / "server-models.json").read_text(encoding="utf-8"))
 # Optional standard-quality model selection, retaining the previous Argos/OPUS paths.
 if os.getenv("LF_FAST_INDIC")=="0":
     for k,entry in list(MANIFEST.items()):
-        if entry.get("kind")=="paar":MANIFEST[k]=entry["standard"]
+        if entry.get("kind")=="paar" and "standard" in entry:MANIFEST[k]=entry["standard"]
 PRIMARY = "https://data.argosopentech.com/argospm/v1/"
 SECONDARY = "https://argos-net.com/v1/"
 MODEL_NAME = re.compile(r"translate-[a-z]{2,3}_[a-z]{2,3}-[0-9_]+\.argosmodel\Z")
 CORE = (("en", "es"), ("es", "en"), ("en", "hi"), ("hi", "en"), ("en", "mr"), ("mr", "en"), ("en", "as"), ("as", "en"), ("en", "zh"), ("zh", "en"), ("en", "bn"), ("bn", "en"), ("en", "bg"), ("bg", "en"))
+NEW_DIRECTIONS = (("en","ta"),("ta","en"),("en","gu"),("gu","en"),("en","km"),("km","en"))
 OPUS_MAX_ARCHIVE = 400 * 1024**2
 OPUS_MAX_UNPACKED = 650 * 1024**2
 OPUS_MAX_CONVERTED = 300 * 1024**2
@@ -98,7 +99,7 @@ def transfer(url, dest, filename, max_archive=MAX_ARCHIVE):
     if not permitted_url(url, filename):
         raise ModelError("Model URL is not allowlisted")
     started=time.monotonic()
-    with build_opener(ModelRedirect(filename)).open(Request(url,headers={"User-Agent":"LinguaFlow/2.5.9"}), timeout=30) as resp:
+    with build_opener(ModelRedirect(filename)).open(Request(url,headers={"User-Agent":"LinguaFlow/2.5.11"}), timeout=30) as resp:
         length=resp.headers.get("Content-Length")
         if length and int(length)>max_archive:
             raise ModelError("Model exceeds the cloud server's package size limit")
@@ -201,9 +202,13 @@ def prepare_opus(f,t,entry):
         transfer(entry["url"],archive,entry["file"],OPUS_MAX_ARCHIVE)
         extract_opus(archive,original); archive.unlink()
         target.mkdir()
-        subprocess.run([sys.executable,"-c",
-          "import sys; from ctranslate2.converters import OpusMTConverter; OpusMTConverter(sys.argv[1]).convert(sys.argv[2], quantization='int8')",
-          str(original),str(target/"model")],check=True,timeout=600)
+        with INFERENCE:
+            import neural_speech
+            neural_speech.release_worker()
+            release_active_model()
+            subprocess.run([sys.executable,"-c",
+              "import sys; from ctranslate2.converters import OpusMTConverter; OpusMTConverter(sys.argv[1]).convert(sys.argv[2], quantization='int8')",
+              str(original),str(target/"model")],check=True,timeout=600)
         if not (target/"model"/"model.bin").is_file():
             raise ModelError("OPUS conversion did not produce an inference model")
         for name in ("source.spm","target.spm","LICENSE","LICENSE.txt","README.md"):
@@ -220,7 +225,7 @@ def prepare_paar(f,t,entry):
     """Fetch just pinned public int8 weights and tokenizers; no remote model code."""
     if disk_bytes()+100*1024**2>MAX_DISK:raise ModelError("Model cache is at capacity")
     from huggingface_hub import snapshot_download
-    if not re.fullmatch(r"udgamlabs/Paar-en-(as|hi|bn)",entry["repo"]) or not re.fullmatch(r"[a-f0-9]{40}",entry["revision"]):
+    if not re.fullmatch(r"udgamlabs/Paar-en-(as|hi|bn|mr|ta|gu)",entry["repo"]) or not re.fullmatch(r"[a-f0-9]{40}",entry["revision"]):
         raise ModelError("Unapproved compact model")
     with tempfile.TemporaryDirectory(prefix="paar-",dir=MODEL_ROOT) as tmp:
         tmp=Path(tmp);download=tmp/"download";target=tmp/"contents"
@@ -289,7 +294,7 @@ def _download(f,t):
 
 def ensure_route(f,t):
     if not deps_ready():
-        raise ModelError("Server translation dependencies are missing. Update Render's Build Command using the 2.5.9 README.")
+        raise ModelError("Server translation dependencies are missing. Update Render's Build Command using the 2.5.11 README.")
     pairs=route(f,t)
     missing=[(a,b) for a,b in pairs if not installed(a,b)]
     if not missing: return pairs
@@ -321,6 +326,8 @@ def release_active_model():
 def _load(f,t):
     global ACTIVE
     k=key(f,t)
+    import neural_speech
+    neural_speech.before_translation(MANIFEST[k],bool(ACTIVE and ACTIVE[0]==k))
     if ACTIVE and ACTIVE[0]==k: return ACTIVE[1:]
     started=time.perf_counter()
     # Free old model before loading a new one for the small Render instance.
@@ -349,10 +356,23 @@ def _segments(line):
             yield rest[:cut].strip(); rest=rest[cut:].strip()
         if rest: yield rest
 
+# Obvious UI/translation-corpus artifacts, not a semantic accuracy test.
+ARTIFACT = re.compile(r"@\s*(?:action|info|label|title|option|item|tooltip|button|menu|status|warning|error|context)\b|</?(?:g|x|ph|mrk|seg|span|div)\b[^>]*>|\[UNK\]|<unk>",re.I)
+TARGET_SCRIPT = {"mr":r"[\u0900-\u097f]","hi":r"[\u0900-\u097f]","ta":r"[\u0b80-\u0bff]","gu":r"[\u0a80-\u0aff]","as":r"[\u0980-\u09ff]","bn":r"[\u0980-\u09ff]","km":r"[\u1780-\u17ff]","bg":r"[\u0400-\u04ff]","zh":r"[\u3400-\u9fff]","ar":r"[\u0600-\u06ff]"}
+def output_quality(source,out,target):
+    if not out or not out.strip():return False
+    if ARTIFACT.search(out) and not ARTIFACT.search(source):return False
+    # Don't reject isolated names, URLs, digits, or abbreviations. A phrase
+    # of normal prose must contain the expected script for these targets.
+    prose_source=len(re.findall(r"[A-Za-z]{2,}",source))>=2 or len(source.split())>=3
+    if target in TARGET_SCRIPT and prose_source and not re.search(TARGET_SCRIPT[target],out):
+        return False
+    return True
+
 def _translate_direction(text,f,t):
     tr,sp,target_sp,prefix=_load(f,t)
     lines=[[] for _ in text.split("\n")]
-    batch=[]; indices=[]
+    batch=[]; indices=[]; originals=[]
     entry=MANIFEST[key(f,t)]
     source_prefix=entry.get("source_prefix","")
     compact=entry.get("kind")=="paar"
@@ -370,25 +390,27 @@ def _translate_direction(text,f,t):
     def flush():
         if not batch:return
         limit=min(384,max(32,4*max(map(len,batch))+16))
-        opts={"beam_size":BEAM_SIZE,"max_decoding_length":limit,"replace_unknowns":True,"max_batch_size":4}
+        opts={"beam_size":2 if t=="mr" else BEAM_SIZE,"max_decoding_length":limit,"replace_unknowns":True,"max_batch_size":4}
         if prefix:opts["target_prefix"]=[[prefix] for _ in batch]
         results=tr.translate_batch(list(batch),**opts)
-        for i,part,result in zip(indices,batch,results):
+        def decoded(hyp):
+            if prefix and hyp and hyp[0]==prefix:hyp=hyp[1:]
+            if compact:hyp=[p for p in hyp if p!="</s>"]
+            return target_sp.decode(hyp).strip()
+        for i,part,source,result in zip(indices,batch,originals,results):
             hyp=result.hypotheses[0]
-            if suspicious(hyp,part,limit):
+            bad=suspicious(hyp,part,limit)
+            out="" if bad else decoded(hyp)
+            if bad or not output_quality(source,out,t):
                 retry_limit=min(384,max(64,len(part)*5+24))
-                retry={"beam_size":2,"max_decoding_length":retry_limit,"repetition_penalty":1.15,"no_repeat_ngram_size":4,"replace_unknowns":True}
+                retry={"beam_size":3,"max_decoding_length":retry_limit,"repetition_penalty":1.15,"no_repeat_ngram_size":4,"replace_unknowns":True}
                 if prefix:retry["target_prefix"]=[[prefix]]
                 hyp=tr.translate_batch([part],**retry)[0].hypotheses[0]
                 if suspicious(hyp,part,retry_limit):raise ModelError("Server model produced a repetitive or incomplete translation","quality")
-            if prefix and hyp and hyp[0]==prefix:hyp=hyp[1:]
-            if compact:hyp=[p for p in hyp if p!="</s>"]
-            out=target_sp.decode(hyp).strip()
-            if not out:raise ModelError("Server model produced an empty translation")
-            # A target in another writing system must contain that script
-            # for ordinary prose, while names/digits/URLs may remain unchanged.
+                out=decoded(hyp)
+                if not output_quality(source,out,t):raise ModelError("Server model produced an invalid translation (markup or wrong script). Try a clearer sentence or another engine.","quality")
             lines[i].append(out)
-        batch.clear();indices.clear()
+        batch.clear();indices.clear();originals.clear()
     for i,line in enumerate(text.split("\n")):
         for chunk in _segments(line):
             tokens=sp.encode(chunk,out_type=str)
@@ -397,7 +419,7 @@ def _translate_direction(text,f,t):
             for j in range(0,len(tokens),token_limit):
                 part=([source_prefix] if source_prefix else [])+tokens[j:j+token_limit]
                 if compact:part.append("</s>")
-                batch.append(part);indices.append(i)
+                batch.append(part);indices.append(i);originals.append(chunk)
                 if len(batch)>=4:flush()
     flush()
     return "\n".join(" ".join(parts) for parts in lines).strip()
@@ -436,6 +458,10 @@ def language_coverage():
         result[lang]={"fromEnglish":direction("en",lang),"toEnglish":direction(lang,"en")}
     return result
 
+def additional_build_results():
+    try:return json.loads((MODEL_ROOT/"extra-verified-2511.json").read_text(encoding="utf-8"))
+    except (OSError,ValueError):return {}
+
 def status():
     with LOCK:
         pending=list(PENDING)
@@ -452,6 +478,8 @@ def status():
         "installedDirections":installed_list,
         "supportedDirections":sorted(MANIFEST),
         "languageCoverage":language_coverage(),
+        "experimentalDirections":[k for k,v in MANIFEST.items() if v.get("experimental")],
+        "additionalBuildResults":additional_build_results(),
         "preparing":pending
     }
 
@@ -486,6 +514,40 @@ def bootstrap():
             raise RuntimeError("Real translation smoke test failed for "+f+" → "+t+": "+result)
         print("PASS independent online engine:",f,"→",t,":",result,flush=True)
         results.append({"source":f,"target":t,"result":result})
+    # New languages are prepared and exercised independently so a failed
+    # experimental/optional direction cannot block the existing deployment.
+    extra_marker=MODEL_ROOT/"extra-verified-2511.json"
+    extra_marker.unlink(missing_ok=True)
+    extra_samples={
+        ("en","ta"):("The dog is sleeping.",r"நாய்"),
+        ("ta","en"):("நான் வீட்டிற்குச் செல்கிறேன்.",r"(?i)\b(home|house)\b"),
+        ("en","gu"):("The dog is sleeping.",r"કૂતર|કુતર|શ્વાન"),
+        ("gu","en"):("હું ઘરે જઈ રહ્યો છું.",r"(?i)\b(home|house)\b"),
+        ("en","km"):("Thank you very much.",r"អរគុណ"),
+        ("km","en"):("សូមអរគុណច្រើន។",r"(?i)thank"),
+    }
+    extra={}
+    for a,b in NEW_DIRECTIONS:
+        k=key(a,b)
+        try:
+            prepare(a,b)
+            phrase,pattern=extra_samples[(a,b)]
+            result=translate(phrase,a,b)
+            if result.casefold()==phrase.casefold() or not re.search(pattern,result):
+                raise RuntimeError("New direction smoke test lacked expected meaning keyword or copied source")
+            extra[k]={"verified":True,"experimental":bool(MANIFEST[k].get("experimental"))}
+            print("PASS new translation route:",k,":",result,flush=True)
+        except Exception as exc:
+            extra[k]={"verified":False,"experimental":bool(MANIFEST[k].get("experimental"))}
+            print("WARNING new route not verified:",k,type(exc).__name__,str(exc)[:160],flush=True)
+    # Exercise the actual reported phrase using the model, not a canned answer.
+    try:
+        phrase="testing speech all the time"
+        result=translate(phrase,"en","mr")
+        if not output_quality(phrase,result,"mr"):raise RuntimeError("Invalid translation")
+        print("Marathi regression phrase (review meaning):",result,flush=True)
+    except Exception as exc:print("WARNING Marathi regression phrase:",type(exc).__name__,str(exc)[:160],flush=True)
+    extra_marker.write_text(json.dumps(extra),encoding="utf-8")
     # Release the last model before auxiliary library smoke checks.
     release_active_model()
     # Check full disclosed voice coverage plus actual WAV synthesis.

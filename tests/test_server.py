@@ -28,7 +28,7 @@ class Tests(unittest.TestCase):
         return self.request('/api/online',{'text':q,'source':f,'target':t,**kw})
     def test_health_diagnostics_and_cors(self):
         status,obj,_=self.request('/api/health')
-        self.assertEqual((status,obj['version']),(200,'2.5.10'))
+        self.assertEqual((status,obj['version']),(200,'2.5.11'))
         self.assertEqual(self.request('/api/diagnostics')[1]['serverEngine']['directDirections'],len(m.MANIFEST))
         self.assertEqual(self.request('/api/online',method='OPTIONS')[0],204)
         self.assertEqual(self.request('/api/online',method='OPTIONS',origin='https://other.example')[0],403)
@@ -69,13 +69,13 @@ class Tests(unittest.TestCase):
                     self.assertEqual(headers['X-LinguaFlow-Playback-Rate'],'0.75')
                     self.assertIn('X-LinguaFlow-Voice',headers['Access-Control-Expose-Headers'])
             self.assertEqual(self.request('/api/tts',{'text':'नमस्कार','language':'mr','voiceMode':'natural'})[0],200)
-            self.assertEqual(synth.call_count,6)
+            self.assertEqual(synth.call_count,len(n.VOICES)+1)
             self.assertEqual(self.request('/api/speech',{'text':'hello','language':'en','voiceMode':'bad'})[0],400)
         with patch.object(n,'synthesize',side_effect=n.NeuralSpeechError('Natural voice not ready')):
             self.assertEqual(self.request('/api/speech',{'text':'Kumusta','language':'tl'})[0],422)
         info=self.request('/api/speech')[1]
         self.assertEqual(set(info['neuralVoices']),set(n.VOICES))
-        self.assertEqual(info['version'],'2.5.10')
+        self.assertEqual(info['version'],'2.5.11')
         self.assertEqual(self.request('/.lf-voice-models/as/verified.json')[0],404)
     def test_bengali_romanization(self):
         self.assertTrue(server.romanize_server.romanize('বাংলা','bn').startswith('bā'))
@@ -115,6 +115,31 @@ class ModelTests(unittest.TestCase):
             z.writestr('pair/model/config.json','{}')
             z.writestr('pair/stanza/metadata.json','{}')
             if unsafe:z.writestr('../escaped.py','unexpected')
+    def test_new_direct_and_pivot_routes(self):
+        for lang in ("ta","gu","km"):
+            for a,b in (("en",lang),(lang,"en")):
+                self.assertEqual(m.route(a,b),[(a,b)])
+            self.assertEqual(m.route("fr",lang),[("fr","en"),("en",lang)])
+        self.assertEqual(m.MANIFEST["en>km"]["source_prefix"],">>khm<<")
+        self.assertEqual(m.installed_path("as","en"),m.installed_path("gu","en"))
+        self.assertEqual(m.MANIFEST["en>mr"]["kind"],"paar")
+        self.assertTrue(m.MANIFEST["en>km"]["experimental"])
+    def test_markup_rejected_and_retried(self):
+        bad="प्रत्येक शब्द पूर्ण करा@ action"
+        good="सतत बोलण्याची चाचणी घेणे"
+        self.assertFalse(m.output_quality("testing speech all the time",bad,"mr"))
+        self.assertTrue(m.output_quality("testing speech all the time",good,"mr"))
+        self.assertFalse(m.output_quality("testing speech all the time","untranslated text","mr"))
+        tr=MagicMock();tr.translate_batch.side_effect=[[MagicMock(hypotheses=[["bad"]])],[MagicMock(hypotheses=[["good"]])]]
+        sp=MagicMock();sp.encode.return_value=["testing","speech"];sp.decode.side_effect=[bad,good]
+        with patch.object(m,"_load",return_value=(tr,sp,sp,"")):
+            self.assertEqual(m._translate_direction("testing speech all the time","en","mr"),good)
+        self.assertEqual(tr.translate_batch.call_count,2)
+        tr.translate_batch.side_effect=None
+        tr.translate_batch.return_value=[MagicMock(hypotheses=[["bad"]])]
+        sp.decode.side_effect=None;sp.decode.return_value=bad
+        with patch.object(m,"_load",return_value=(tr,sp,sp,"")):
+            with self.assertRaises(m.ModelError):m._translate_direction("testing speech all the time","en","mr")
     def test_safe_extract(self):
         with tempfile.TemporaryDirectory() as td:
             p=Path(td);archive=p/'model.zip'
@@ -139,8 +164,8 @@ class ModelTests(unittest.TestCase):
         with patch.object(m,'_load',return_value=(tr,src,target,'')):
             self.assertEqual(m._translate_direction('Hello.\nFriend.','en','mr'),'नमस्कार\nमित्र')
         self.assertEqual(tr.translate_batch.call_count,1)
-        self.assertEqual(tr.translate_batch.call_args.args[0],[['hello'],['friend']])
-        self.assertEqual(tr.translate_batch.call_args.kwargs['beam_size'],m.BEAM_SIZE)
+        self.assertEqual(tr.translate_batch.call_args.args[0],[['hello','</s>'],['friend','</s>']])
+        self.assertEqual(tr.translate_batch.call_args.kwargs['beam_size'],2)
         self.assertEqual(src.decode.call_count,0)
         self.assertEqual(target.decode.call_count,2)
     def test_opus_extract(self):
@@ -187,7 +212,7 @@ class ModelTests(unittest.TestCase):
         self.assertTrue(m.permitted_url(m.PRIMARY+f,f))
         self.assertFalse(m.permitted_url('https://evil.example/'+f,f))
         self.assertFalse(m.permitted_url(m.PRIMARY+f+'?x=1',f))
-        opus=m.MANIFEST['en>mr'];self.assertTrue(m.permitted_url(opus['url'],opus['file']))
-        self.assertFalse(m.permitted_url(opus['url'].replace('en-mr','en-fr'),opus['file']))
+        opus=m.MANIFEST['mr>en'];self.assertTrue(m.permitted_url(opus['url'],opus['file']))
+        self.assertFalse(m.permitted_url(opus['url'].replace('mr-en','fr-en'),opus['file']))
         self.assertFalse(m.permitted_url(opus['url']+'?x=1',opus['file']))
 if __name__=='__main__':unittest.main()

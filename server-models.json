@@ -132,6 +132,13 @@
       "file": "translate-en_gl-1_9.argosmodel",
       "estimatedMiB": 72
     },
+    "en>gu": {
+      "kind": "paar",
+      "file": "paar-en_gu-eb0c344",
+      "repo": "udgamlabs/Paar-en-gu",
+      "revision": "eb0c34487d395940c02838ce099ddcb218fbcd9b",
+      "estimatedMiB": 21
+    },
     "en>he": {
       "file": "translate-en_he-1_5.argosmodel",
       "estimatedMiB": 120
@@ -163,6 +170,14 @@
       "file": "translate-en_ja-1_1.argosmodel",
       "estimatedMiB": 115
     },
+    "en>km": {
+      "kind": "opus",
+      "file": "opus-eng_mkh-2020-07-27.zip",
+      "url": "https://object.pouta.csc.fi/Tatoeba-MT-models/eng-mkh/opus-2020-07-27.zip",
+      "estimatedMiB": 320,
+      "source_prefix": ">>khm<<",
+      "experimental": true
+    },
     "en>ko": {
       "file": "translate-en_ko-1_1.argosmodel",
       "estimatedMiB": 115
@@ -176,10 +191,17 @@
       "estimatedMiB": 65
     },
     "en>mr": {
-      "kind": "opus",
-      "file": "opus-en_mr-2019-12-18.zip",
-      "url": "https://object.pouta.csc.fi/OPUS-MT-models/en-mr/opus-2019-12-18.zip",
-      "estimatedMiB": 300
+      "kind": "paar",
+      "file": "paar-en_mr-3fac4a0",
+      "repo": "udgamlabs/Paar-en-mr",
+      "revision": "3fac4a0cb6c25f5ca8296d072deab5b4bcd6e7e1",
+      "estimatedMiB": 21,
+      "standard": {
+        "kind": "opus",
+        "file": "opus-en_mr-2019-12-18.zip",
+        "url": "https://object.pouta.csc.fi/OPUS-MT-models/en-mr/opus-2019-12-18.zip",
+        "estimatedMiB": 300
+      }
     },
     "en>ms": {
       "file": "translate-en_ms-1_9.argosmodel",
@@ -232,6 +254,13 @@
     "en>sw": {
       "file": "translate-en_sw-1_11.argosmodel",
       "estimatedMiB": 72
+    },
+    "en>ta": {
+      "kind": "paar",
+      "file": "paar-en_ta-882cfb9",
+      "repo": "udgamlabs/Paar-en-ta",
+      "revision": "882cfb96e3fb958cb0c64910c2d8499d6473f0a9",
+      "estimatedMiB": 21
     },
     "en>th": {
       "file": "translate-en_th-1_9.argosmodel",
@@ -293,6 +322,12 @@
       "file": "translate-gl_en-1_9.argosmodel",
       "estimatedMiB": 72
     },
+    "gu>en": {
+      "kind": "opus",
+      "file": "opus-inc_eng-2020-08-01.zip",
+      "url": "https://object.pouta.csc.fi/Tatoeba-MT-models/inc-eng/opus2m-2020-08-01.zip",
+      "estimatedMiB": 320
+    },
     "he>en": {
       "file": "translate-he_en-1_5.argosmodel",
       "estimatedMiB": 110
@@ -316,6 +351,13 @@
     "ja>en": {
       "file": "translate-ja_en-1_1.argosmodel",
       "estimatedMiB": 112
+    },
+    "km>en": {
+      "kind": "opus",
+      "file": "opus-mkh_eng-2020-07-27.zip",
+      "url": "https://object.pouta.csc.fi/Tatoeba-MT-models/mkh-eng/opus-2020-07-27.zip",
+      "estimatedMiB": 320,
+      "experimental": true
     },
     "ko>en": {
       "file": "translate-ko_en-1_1.argosmodel",
@@ -390,6 +432,12 @@
     "sw>en": {
       "file": "translate-sw_en-1_11.argosmodel",
       "estimatedMiB": 72
+    },
+    "ta>en": {
+      "kind": "opus",
+      "file": "opus-dra_eng-2020-07-31.zip",
+      "url": "https://object.pouta.csc.fi/Tatoeba-MT-models/dra-eng/opus2m-2020-07-31.zip",
+      "estimatedMiB": 320
     },
     "th>en": {
       "file": "translate-th_en-1_9.argosmodel",

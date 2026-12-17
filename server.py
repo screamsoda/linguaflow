@@ -9,7 +9,7 @@ from collections import OrderedDict
 from email.utils import parsedate_to_datetime
 import json, os, time, webbrowser, threading
 
-VERSION = '2.5.10'
+VERSION = '2.5.11'
 import server_models
 import speech_synth, romanize_server, neural_speech
 ALLOWED = {('translate.googleapis.com', '/translate_a/single'),
@@ -85,7 +85,7 @@ class Handler(SimpleHTTPRequestHandler):
         origins = {x.strip() for x in os.environ.get('LF_ALLOWED_ORIGINS', DEFAULT_ORIGIN).split(',')}
         if origin and self.origin_allowed():
             self.send_header('Access-Control-Allow-Origin', origin)
-            self.send_header('Access-Control-Expose-Headers', 'Retry-After, X-LinguaFlow-Voice, X-LinguaFlow-Playback-Rate')
+            self.send_header('Access-Control-Expose-Headers', 'Retry-After, X-LinguaFlow-Voice, X-LinguaFlow-Playback-Rate, X-LinguaFlow-Speech-Ms, X-LinguaFlow-Speech-Load-Ms, X-LinguaFlow-Speech-Infer-Ms, X-LinguaFlow-Speech-State')
             self.send_header('Vary', 'Origin')
         self.send_header('Cache-Control', 'no-store')
         super().end_headers()
@@ -123,6 +123,7 @@ class Handler(SimpleHTTPRequestHandler):
         try:
             if path=='/api/romanize':
                 return self.reply(200,{'romanization':romanize_server.romanize(text,lang)})
+            started=time.perf_counter()
             rate=body.get('rate',1)
             mode=body.get('voiceMode','auto')
             if mode not in ('auto','natural','basic') or not isinstance(rate,(int,float)) or not 0.5<=rate<=2:
@@ -131,11 +132,18 @@ class Handler(SimpleHTTPRequestHandler):
                 data=neural_speech.synthesize(lang,text)
                 engine=neural_speech.VOICES[lang][0]
                 playback_rate=rate
+                timing=neural_speech.last_timing()
             else:
                 data=speech_synth.synthesize(text,lang,rate)
                 engine='Basic eSpeak (synthetic)'
                 playback_rate=1
+                timing={}
             self.send_response(200)
+            self.send_header('X-LinguaFlow-Speech-Ms',str(round((time.perf_counter()-started)*1000)))
+            for field,header in [('loadMs','X-LinguaFlow-Speech-Load-Ms'),('inferMs','X-LinguaFlow-Speech-Infer-Ms')]:
+                if isinstance(timing.get(field),(int,float)):
+                    self.send_header(header,str(round(timing[field])))
+            self.send_header('X-LinguaFlow-Speech-State','cached' if timing.get('cache') else 'warm' if timing.get('warm') else 'cold' if timing else 'basic')
             self.send_header('X-LinguaFlow-Voice',engine)
             self.send_header('X-LinguaFlow-Playback-Rate',str(playback_rate))
             self.send_header('Content-Type','audio/wav')
@@ -187,7 +195,13 @@ class Handler(SimpleHTTPRequestHandler):
             value=server_models.translate(text,f,t)
             elapsed=round((time.perf_counter()-start)*1000)
             print('Online translation:',f,'→',t,elapsed,'ms',flush=True)
-            result={'translation':value,'engine':'LinguaFlow server (CTranslate2)','source':f,'target':t,'serverMs':elapsed}
+            try:
+                entries=[server_models.MANIFEST[server_models.key(a,b)] for a,b in server_models.route(f,t)]
+            except server_models.ModelError: entries=[]
+            labels={'paar':'Paar','opus':'OPUS-MT'}
+            result={'translation':value,'engine':'LinguaFlow server (CTranslate2)','source':f,'target':t,'serverMs':elapsed,
+                    'modelLabel':' / '.join(labels.get(e.get('kind'),'Argos') for e in entries),
+                    'experimental':any(e.get('experimental') for e in entries)}
             try:result['romanization']=romanize_server.romanize(value,t) if t not in ('hi','mr') else ''
             except Exception as e:print('Romanization unavailable:',type(e).__name__,flush=True)
             if not bypass and len(text)<2000:
@@ -199,7 +213,7 @@ class Handler(SimpleHTTPRequestHandler):
         except server_models.ModelError as e:
             if e.code=='preparing':return self.reply(202,{'error':str(e),'code':e.code},3)
             if e.code=='busy':return self.reply(503,{'error':str(e),'code':e.code},2)
-            if e.code=='unsupported':return self.reply(422,{'error':str(e),'code':e.code})
+            if e.code in ('unsupported','quality'):return self.reply(422,{'error':str(e),'code':e.code})
             return self.reply(503,{'error':str(e),'code':e.code})
         except Exception as e:
             # Avoid exposing text, local paths, model filenames or tracebacks to clients.
@@ -218,12 +232,13 @@ class Handler(SimpleHTTPRequestHandler):
         if p.path == '/api/health':
             return self.reply(200, {'app': 'LinguaFlow Web', 'version': VERSION})
         if p.path in ('/api/speech','/api/tts'):
-            return self.reply(200,{'version':VERSION,'neuralVoices':neural_speech.status(),'basicVoices':speech_synth.available_voices()})
+            return self.reply(200,{'version':VERSION,'neuralVoices':neural_speech.status(),'basicVoices':speech_synth.available_voices(),'voiceWorker':neural_speech.warm_status()})
         if p.path == '/api/diagnostics':
             return self.reply(200, {'version': VERSION,
                 'serverEngine': server_models.status(),
                 'serverVoices': speech_synth.available_voices(),
                 'neuralVoices': neural_speech.status(),
+                'voiceWorker': neural_speech.warm_status(),
                 'providers': {host: {'cooldownSeconds': remaining(host)}
                               for host, _ in sorted(ALLOWED)}})
         if p.path not in ('/api/translate', '/translate'):

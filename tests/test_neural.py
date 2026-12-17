@@ -25,12 +25,36 @@ class NeuralTests(unittest.TestCase):
     def test_model_lock_and_cached_output(self):
         data=self.wave(200)
         n.CACHE.clear();n.CACHE_BYTES=0
-        with patch.object(n,'verified',return_value=True),patch.object(n,'invoke',return_value=data) as invoke,patch.object(server_models,'release_active_model') as release:
+        with patch.object(n,'verified',return_value=True),patch.object(n,'invoke_warm',return_value=(data,{'warm':False,'loadMs':5,'inferMs':10})) as invoke,patch.object(server_models,'release_active_model') as release:
             self.assertEqual(n.synthesize('as','example'),data)
             self.assertEqual(n.synthesize('as','example'),data)
             invoke.assert_called_once_with('as','example')
             release.assert_called_once()
+            self.assertTrue(n.last_timing()['cache'])
         n.CACHE.clear();n.CACHE_BYTES=0
+    def test_warm_process_protocol(self):
+        import base64
+        audio=base64.b64encode(self.wave(600)).decode("ascii")
+        # Exercise real child pipes without downloading model weights.
+        script="import sys,json,base64\nraw=base64.b64decode("+repr(audio)+")\ncount=0\nfor line in sys.stdin:\n json.loads(line); sys.stdout.buffer.write((json.dumps({'length':len(raw),'warm':bool(count),'loadMs':0,'inferMs':1})+'\\n').encode()+raw); sys.stdout.buffer.flush(); count+=1\n"
+        worker=n.VoiceProcess("mr",[sys.executable,"-c",script])
+        try:
+            a,meta=worker.request("first")
+            b,second=worker.request("second")
+            self.assertEqual(a,b)
+            self.assertFalse(meta['warm']);self.assertTrue(second['warm'])
+        finally:worker.close()
+    def test_memory_guard(self):
+        from unittest.mock import MagicMock
+        worker=MagicMock()
+        with patch.object(n,"WORKER",worker),patch.object(n,"available_mib",return_value=300),patch.object(n,"release_worker") as release:
+            n.before_translation({"kind":"paar","estimatedMiB":21},False)
+            release.assert_not_called()
+            n.before_translation({"kind":"opus","estimatedMiB":320},False)
+            release.assert_called_once()
+        with patch.object(n,"WORKER",worker),patch.object(n,"available_mib",return_value=50),patch.object(n,"release_worker") as release:
+            n.before_translation({"kind":"paar","estimatedMiB":21},True)
+            release.assert_called_once()
     def test_verified_only_after_audio(self):
         with tempfile.TemporaryDirectory() as d,patch.object(n,'VOICE_ROOT',Path(d)):
             self.assertFalse(n.verified('as'))

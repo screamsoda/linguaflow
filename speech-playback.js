@@ -1,10 +1,12 @@
 /* Shared stoppable neural, system and basic speech. No browser model packs. */
 (function(root){
 'use strict';
-const NATURAL=new Set(['as','bn','mr','bg','tl']);
-const VERSION='2.5.10';
+const NATURAL=new Set(['as','bn','mr','bg','tl','ar','vi','ta','gu','km']);
+const VERSION='2.5.11';
 function createSpeechPlayer({strict,backend,done,boundary,progress=()=>{},voicePreference=()=> 'auto',env=root}){
  let active=null;
+ const audioCache=new Map();let cacheBytes=0;
+ const neuralMode=s=>s.mode==='natural'||(s.mode==='fast'&&NATURAL.has(s.lang));
  function current(s){return active===s&&!s.finished;}
  function cleanup(s){
    clearTimeout(s.timer);s.timer=null;
@@ -79,11 +81,19 @@ function createSpeechPlayer({strict,backend,done,boundary,progress=()=>{},voiceP
  }
  async function server(s,part){
    if(!current(s))return;
-   progress(s.mode==='natural'?'Preparing natural neural speech on Render…':'Preparing basic server speech…');s.serverOnly=true;
+   progress(neuralMode(s)?'Preparing natural neural speech on Render…':'Preparing basic server speech…');s.serverOnly=true;
    const abort=new AbortController();s.abort=abort;s.timer=setTimeout(()=>abort.abort(),105000);
    try{
      const base=backend();
-     const voiceMode=s.mode==='natural'?'natural':'basic';
+     const voiceMode=neuralMode(s)?'natural':'basic';
+     const requestStart=Date.now();
+     const cacheKey=JSON.stringify([base,s.lang,part.text]);
+     const cached=voiceMode==='natural'?audioCache.get(cacheKey):null;
+     if(cached&&Date.now()-cached.when<300000){
+       audioCache.delete(cacheKey);audioCache.set(cacheKey,cached);
+       await playBlob(s,cached.blob,cached.engine,s.rate,'audio cache',Date.now()-requestStart);return;
+     }
+     if(cached){cacheBytes-=cached.blob.size;audioCache.delete(cacheKey);}
      const options={method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:part.text,language:s.lang,rate:s.rate,voiceMode}),signal:abort.signal,cache:'no-store'};
      let r=await env.fetch(base+'/api/speech',options);
      if(!current(s))return;
@@ -102,22 +112,35 @@ function createSpeechPlayer({strict,backend,done,boundary,progress=()=>{},voiceP
      const blob=await r.blob();
      if(!current(s))return;
      if(blob.size<1000||!blob.type.includes('audio/'))throw Error('Server voice returned no audio.');
-     clearTimeout(s.timer);s.timer=null;s.abort=null;
-     s.url=env.URL.createObjectURL(blob);
-     const audio=new env.Audio(s.url);s.audio=audio;
-     audio.playbackRate=Number.isFinite(playbackRate)&&playbackRate>=0.5&&playbackRate<=2?playbackRate:1;
-     audio.preservesPitch=true;
-     progress('Playing '+(engine||'server voice')+' · '+s.lang);
-     audio.onended=()=>{if(current(s)){s.index++;next(s);}};
-     audio.onerror=()=>finish(s,false,'Server audio could not be played.');
-     if(!s.paused)await audio.play();
+     const state=r.headers?.get('X-LinguaFlow-Speech-State')||'';
+     const load=r.headers?.get('X-LinguaFlow-Speech-Load-Ms');
+     const inference=r.headers?.get('X-LinguaFlow-Speech-Infer-Ms');
+     const detail=[state,load&&load!=='0'?'load '+(Number(load)/1000).toFixed(1)+' s':'',inference?'synthesis '+(Number(inference)/1000).toFixed(1)+' s':''].filter(Boolean).join(' · ');
+     if(voiceMode==='natural'&&blob.size<=4*1024*1024){
+       const old=audioCache.get(cacheKey);if(old)cacheBytes-=old.blob.size;
+       audioCache.set(cacheKey,{blob,engine,when:Date.now()});cacheBytes+=blob.size;
+       while(cacheBytes>4*1024*1024||audioCache.size>32){const k=audioCache.keys().next().value;cacheBytes-=audioCache.get(k).blob.size;audioCache.delete(k);}
+     }
+     await playBlob(s,blob,engine,playbackRate,detail,Date.now()-requestStart);
    }catch(e){if(current(s))finish(s,false,e.name==='NotAllowedError'?'Playback blocked by browser. Click Listen again or allow audio playback.':('Speech could not play: '+(e.name==='AbortError'?'Server speech timed out. Render may be waking up; try again.':e.message)));}
+ }
+ async function playBlob(s,blob,engine,rate,detail,elapsed){
+   if(!current(s))return;
+   clearTimeout(s.timer);s.timer=null;s.abort=null;
+   s.url=env.URL.createObjectURL(blob);
+   const audio=new env.Audio(s.url);s.audio=audio;
+   audio.playbackRate=Number.isFinite(rate)&&rate>=0.5&&rate<=2?rate:1;
+   audio.preservesPitch=true;
+   progress('Playing '+(engine||'server voice')+' · '+s.lang+' · ready in '+(elapsed/1000).toFixed(1)+' s'+(detail?' · '+detail:''));
+   audio.onended=()=>{if(current(s)){s.index++;next(s);}};
+   audio.onerror=()=>finish(s,false,'Server audio could not be played.');
+   if(!s.paused)await audio.play();
  }
  function speak(text,lang,locale,rate,id){
    stop();
    const local=strict(),pref=voicePreference();
-   const mode=local||pref==='system'?'system':pref==='basic'?'basic':NATURAL.has(lang)?'natural':'auto';
-   const s={id,text,lang,locale,rate:Number(rate)||1,parts:chunks(String(text),mode==='natural'?110:175),index:0,local,mode,serverOnly:false,paused:false,finished:false};
+   const mode=local||pref==='system'?'system':pref==='basic'?'basic':pref==='fast'?'fast':NATURAL.has(lang)?'natural':'auto';
+   const s={id,text,lang,locale,rate:Number(rate)||1,parts:chunks(String(text),(mode==='natural'||mode==='fast'&&NATURAL.has(lang))?110:175),index:0,local,mode,serverOnly:false,paused:false,finished:false};
    active=s;next(s);
  }
  function pause(){const s=active;if(!s)return;s.paused=true;if(s.audio)s.audio.pause();else if(s.utter)env.speechSynthesis.pause();}
