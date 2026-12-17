@@ -9,8 +9,9 @@ from collections import OrderedDict
 from email.utils import parsedate_to_datetime
 import json, os, time, webbrowser, threading
 
-VERSION = '2.5.8'
+VERSION = '2.5.9'
 import server_models
+import speech_synth, romanize_server
 ALLOWED = {('translate.googleapis.com', '/translate_a/single'),
            ('translate.google.com', '/translate_a/single'),
            ('api.mymemory.translated.net', '/get')}
@@ -19,6 +20,7 @@ LOCK = Lock()
 COOLDOWN = {}
 SLOTS = BoundedSemaphore(8)
 MODEL_SLOTS = BoundedSemaphore(5)
+AUX_SLOTS = BoundedSemaphore(3)
 MODEL_CACHE = OrderedDict()
 # Successful small responses are held in memory only, never stored on disk.
 CACHE = OrderedDict()
@@ -107,8 +109,38 @@ class Handler(SimpleHTTPRequestHandler):
         return self.reply(status, {'error': message, 'provider': host,
                                    'retryAfter': seconds or 0}, seconds)
 
+    def auxiliary(self,path):
+        if not self.origin_allowed():return self.reply(403,{'error':'Origin not allowed'})
+        try:
+            if self.headers.get_content_type()!='application/json':raise ValueError()
+            n=int(self.headers.get('Content-Length','0'))
+            if not 0<n<=32000:raise ValueError()
+            body=json.loads(self.rfile.read(n))
+            text,lang=body['text'],body['language']
+            if not isinstance(text,str) or not text.strip() or len(text)>(500 if path=='/api/speech' else 6000) or '\x00' in text or lang not in speech_synth.LANGS:raise ValueError()
+        except (ValueError,TypeError,KeyError,AttributeError):return self.reply(400,{'error':'Invalid text or language'})
+        if not AUX_SLOTS.acquire(blocking=False):return self.reply(503,{'error':'Speech or romanization server busy; retry'})
+        try:
+            if path=='/api/romanize':
+                return self.reply(200,{'romanization':romanize_server.romanize(text,lang)})
+            rate=body.get('rate',1)
+            data=speech_synth.synthesize(text,lang,rate)
+            self.send_response(200)
+            self.send_header('Content-Type','audio/wav')
+            self.send_header('Content-Length',str(len(data)))
+            self.end_headers()
+            try:self.wfile.write(data)
+            except (BrokenPipeError,ConnectionResetError):pass
+        except speech_synth.SpeechError as e:return self.reply(422,{'error':str(e)})
+        except Exception as e:
+            print('Auxiliary engine error:',type(e).__name__,flush=True)
+            return self.reply(503,{'error':'Server speech or romanization unavailable; check deployment logs'})
+        finally:AUX_SLOTS.release()
+
     def do_POST(self):
-        if urlsplit(self.path).path!='/api/online':
+        path=urlsplit(self.path).path
+        if path in ('/api/speech','/api/romanize'):return self.auxiliary(path)
+        if path!='/api/online':
             return self.reply(404,{'error':'Unknown endpoint'})
         if not self.origin_allowed():
             return self.reply(403,{'error':'Origin not allowed'})
@@ -144,6 +176,8 @@ class Handler(SimpleHTTPRequestHandler):
             elapsed=round((time.perf_counter()-start)*1000)
             print('Online translation:',f,'→',t,elapsed,'ms',flush=True)
             result={'translation':value,'engine':'LinguaFlow server (CTranslate2)','source':f,'target':t,'serverMs':elapsed}
+            try:result['romanization']=romanize_server.romanize(value,t) if t not in ('hi','mr') else ''
+            except Exception as e:print('Romanization unavailable:',type(e).__name__,flush=True)
             if not bypass and len(text)<2000:
                 with LOCK:
                     MODEL_CACHE[cache_key]=(time.monotonic(),result)
@@ -163,7 +197,7 @@ class Handler(SimpleHTTPRequestHandler):
             MODEL_SLOTS.release()
 
     def do_HEAD(self):
-        if urlsplit(self.path).path not in ('/','/index.html','/local-translation.js','/translation-worker.js','/sw.js'):
+        if urlsplit(self.path).path not in ('/','/index.html','/local-translation.js','/translation-worker.js','/speech-playback.js','/sw.js'):
             self.send_response(404);self.end_headers();return
         return super().do_HEAD()
 
@@ -174,11 +208,12 @@ class Handler(SimpleHTTPRequestHandler):
         if p.path == '/api/diagnostics':
             return self.reply(200, {'version': VERSION,
                 'serverEngine': server_models.status(),
+                'serverVoices': speech_synth.available_voices(),
                 'providers': {host: {'cooldownSeconds': remaining(host)}
                               for host, _ in sorted(ALLOWED)}})
         if p.path not in ('/api/translate', '/translate'):
             # Serve only the website assets, never private model/cache/source paths.
-            if p.path not in ('/','/index.html','/local-translation.js','/translation-worker.js','/sw.js'):
+            if p.path not in ('/','/index.html','/local-translation.js','/translation-worker.js','/speech-playback.js','/sw.js'):
                 return self.reply(404,{'error':'Not found'})
             return super().do_GET()
         if not self.origin_allowed():return self.reply(403,{'error':'Origin not allowed'})

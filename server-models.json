@@ -5,6 +5,12 @@
       "file": "translate-ar_en-1_0.argosmodel",
       "estimatedMiB": 78
     },
+    "as>en": {
+      "kind": "opus",
+      "file": "opus-inc_eng-2020-08-01.zip",
+      "url": "https://object.pouta.csc.fi/Tatoeba-MT-models/inc-eng/opus2m-2020-08-01.zip",
+      "estimatedMiB": 320
+    },
     "az>en": {
       "file": "translate-az_en-1_5.argosmodel",
       "estimatedMiB": 115
@@ -41,6 +47,20 @@
       "file": "translate-en_ar-1_0.argosmodel",
       "estimatedMiB": 84
     },
+    "en>as": {
+      "kind": "paar",
+      "file": "paar-en_as-6cc6dc6",
+      "repo": "udgamlabs/Paar-en-as",
+      "revision": "6cc6dc6cd2782f2385dc3d8ac956359c63e5dacb",
+      "estimatedMiB": 21,
+      "standard": {
+        "kind": "opus",
+        "file": "opus-eng_inc-2020-08-01.zip",
+        "url": "https://object.pouta.csc.fi/Tatoeba-MT-models/eng-inc/opus2m-2020-08-01.zip",
+        "estimatedMiB": 320,
+        "source_prefix": ">>asm<<"
+      }
+    },
     "en>az": {
       "file": "translate-en_az-1_5.argosmodel",
       "estimatedMiB": 119
@@ -50,8 +70,15 @@
       "estimatedMiB": 69
     },
     "en>bn": {
-      "file": "translate-en_bn-1_9.argosmodel",
-      "estimatedMiB": 68
+      "kind": "paar",
+      "file": "paar-en_bn-7ead4df",
+      "repo": "udgamlabs/Paar-en-bn",
+      "revision": "7ead4df9382146546848c13c3c17fcc5d42a27d4",
+      "estimatedMiB": 21,
+      "standard": {
+        "file": "translate-en_bn-1_9.argosmodel",
+        "estimatedMiB": 68
+      }
     },
     "en>ca": {
       "file": "translate-en_ca-1_9.argosmodel",
@@ -110,8 +137,15 @@
       "estimatedMiB": 120
     },
     "en>hi": {
-      "file": "translate-en_hi-1_1.argosmodel",
-      "estimatedMiB": 102
+      "kind": "paar",
+      "file": "paar-en_hi-6fe2e2d",
+      "repo": "udgamlabs/Paar-en-hi",
+      "revision": "6fe2e2d30d4bc0576a536b1a71ac563dd982fb29",
+      "estimatedMiB": 21,
+      "standard": {
+        "file": "translate-en_hi-1_1.argosmodel",
+        "estimatedMiB": 102
+      }
     },
     "en>hu": {
       "file": "translate-en_hu-1_9.argosmodel",
@@ -221,10 +255,6 @@
     },
     "en>zh": {
       "file": "translate-en_zh-1_9.argosmodel",
-      "estimatedMiB": 67
-    },
-    "en>zt": {
-      "file": "translate-en_zt-1_9.argosmodel",
       "estimatedMiB": 67
     },
     "es>en": {
@@ -383,10 +413,6 @@
     },
     "zh>en": {
       "file": "translate-zh_en-1_9.argosmodel",
-      "estimatedMiB": 71
-    },
-    "zt>en": {
-      "file": "translate-zt_en-1_9.argosmodel",
       "estimatedMiB": 71
     }
   }

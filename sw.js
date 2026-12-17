@@ -1,8 +1,8 @@
 // Network-first app shell, cache-first pinned translation runtime.
 // Never cache /api/ requests or translation text.
-const CACHE='linguaflow-shell-258';
+const CACHE='linguaflow-shell-259';
 const scope=new URL(self.registration.scope);
-const shell=['./','./index.html','./local-translation.js?v=258','./translation-worker.js?v=258'];
+const shell=['./','./index.html','./local-translation.js?v=259','./translation-worker.js?v=259','./speech-playback.js?v=259'];
 self.addEventListener('install',e=>e.waitUntil((async()=>{
   const cache=await caches.open(CACHE);
   await cache.addAll(shell.map(p=>new Request(new URL(p,scope),{cache:'reload'})));
@@ -16,7 +16,7 @@ self.addEventListener('fetch',e=>{
   const u=new URL(e.request.url);
   if(e.request.method!=='GET'||u.pathname.startsWith(scope.pathname+'api/')||u.pathname===scope.pathname+'translate')return;
   const local=u.origin===scope.origin && u.pathname.startsWith(scope.pathname) &&
-    (e.request.mode==='navigate' || /\/(?:index\.html|translation-worker\.js|local-translation\.js)$/.test(u.pathname));
+    (e.request.mode==='navigate' || /\/(?:index\.html|translation-worker\.js|local-translation\.js|speech-playback\.js)$/.test(u.pathname));
   const runtime=u.origin==='https://cdn.jsdelivr.net' &&
     (u.pathname.startsWith('/npm/@huggingface/transformers@3.8.1') || u.pathname.startsWith('/npm/onnxruntime-web@'));
   if(!local&&!runtime)return;

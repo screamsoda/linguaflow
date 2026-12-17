@@ -13,17 +13,21 @@ import argparse, gc, importlib.util, json, os, re, shutil, stat, tempfile, time,
 ROOT = Path(__file__).resolve().parent
 MODEL_ROOT = Path(os.getenv("LF_MODEL_DIR", str(ROOT / ".lf-server-models"))).resolve()
 MANIFEST = json.loads((ROOT / "server-models.json").read_text(encoding="utf-8"))["models"]
+# Optional standard-quality model selection, retaining the previous Argos/OPUS paths.
+if os.getenv("LF_FAST_INDIC")=="0":
+    for k,entry in list(MANIFEST.items()):
+        if entry.get("kind")=="paar":MANIFEST[k]=entry["standard"]
 PRIMARY = "https://data.argosopentech.com/argospm/v1/"
 SECONDARY = "https://argos-net.com/v1/"
 MODEL_NAME = re.compile(r"translate-[a-z]{2,3}_[a-z]{2,3}-[0-9_]+\.argosmodel\Z")
-CORE = (("en", "es"), ("es", "en"), ("en", "hi"), ("hi", "en"), ("en", "mr"), ("mr", "en"))
+CORE = (("en", "es"), ("es", "en"), ("en", "hi"), ("hi", "en"), ("en", "mr"), ("mr", "en"), ("en", "as"), ("as", "en"), ("en", "zh"), ("zh", "en"), ("en", "bn"), ("bn", "en"), ("en", "bg"), ("bg", "en"))
 OPUS_MAX_ARCHIVE = 400 * 1024**2
 OPUS_MAX_UNPACKED = 650 * 1024**2
 OPUS_MAX_CONVERTED = 300 * 1024**2
 BEAM_SIZE = 2 if os.getenv("LF_BEAM_SIZE") == "2" else 1
 MAX_ARCHIVE = 180 * 1024**2
 MAX_UNPACKED = 300 * 1024**2
-MAX_DISK = 2 * 1024**3
+MAX_DISK = 4 * 1024**3
 LOCK = Lock()
 INFERENCE = Lock()
 DOWNLOADS = ThreadPoolExecutor(max_workers=1, thread_name_prefix="lf-model")
@@ -34,7 +38,9 @@ ACTIVE = None
 os.environ.setdefault("OMP_NUM_THREADS", "1")
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 os.environ.setdefault("MKL_NUM_THREADS", "1")
-os.environ.setdefault("CT2_PACKED_GEMM", "0")
+os.environ.setdefault("HF_HUB_DISABLE_XET","1")
+os.environ.setdefault("HF_HUB_DISABLE_IMPLICIT_TOKEN","1")
+# Use CT2 engine default packed GEMM for faster CPU decoding; set CT2_PACKED_GEMM=0 if memory pressure occurs.
 
 class ModelError(Exception):
     def __init__(self, message, code="unavailable"):
@@ -45,7 +51,7 @@ def deps_ready():
     return all(importlib.util.find_spec(x) is not None for x in ("ctranslate2", "sentencepiece"))
 
 def code(c):
-    return {"zh-CN":"zh", "zh-TW":"zt", "no":"nb", "fil":"tl"}.get(c, c)
+    return {"zh-CN":"zh", "zh-TW":"zh", "zt":"zh", "no":"nb", "fil":"tl"}.get(c, c)
 
 def key(f,t):
     return f + ">" + t
@@ -92,7 +98,7 @@ def transfer(url, dest, filename, max_archive=MAX_ARCHIVE):
     if not permitted_url(url, filename):
         raise ModelError("Model URL is not allowlisted")
     started=time.monotonic()
-    with build_opener(ModelRedirect(filename)).open(Request(url,headers={"User-Agent":"LinguaFlow/2.5.8"}), timeout=30) as resp:
+    with build_opener(ModelRedirect(filename)).open(Request(url,headers={"User-Agent":"LinguaFlow/2.5.9"}), timeout=30) as resp:
         length=resp.headers.get("Content-Length")
         if length and int(length)>max_archive:
             raise ModelError("Model exceeds the cloud server's package size limit")
@@ -210,10 +216,40 @@ def prepare_opus(f,t,entry):
         target.rename(dest)
         print("Server model installed:",entry["file"],flush=True)
 
+def prepare_paar(f,t,entry):
+    """Fetch just pinned public int8 weights and tokenizers; no remote model code."""
+    if disk_bytes()+100*1024**2>MAX_DISK:raise ModelError("Model cache is at capacity")
+    from huggingface_hub import snapshot_download
+    if not re.fullmatch(r"udgamlabs/Paar-en-(as|hi|bn)",entry["repo"]) or not re.fullmatch(r"[a-f0-9]{40}",entry["revision"]):
+        raise ModelError("Unapproved compact model")
+    with tempfile.TemporaryDirectory(prefix="paar-",dir=MODEL_ROOT) as tmp:
+        tmp=Path(tmp);download=tmp/"download";target=tmp/"contents"
+        print("Preparing compact Paar model",f,"→",t,flush=True)
+        snapshot_download(repo_id=entry["repo"], revision=entry["revision"], token=False,
+            allow_patterns=["ct2-int8/*.bin","ct2-int8/*.json","ct2-int8/*.spm","ct2-int8/*.txt","LICENSE","NOTICE"],
+            local_dir=str(download),max_workers=2)
+        model=download/"ct2-int8"
+        if not (model/"source.spm").is_file() or not (model/"model.bin").is_file() or not (model/"config.json").is_file():
+            raise ModelError("Compact model incomplete")
+        if sum(x.stat().st_size for x in model.rglob("*") if x.is_file())>80*1024**2:raise ModelError("Compact model exceeded size budget")
+        target.mkdir()
+        shutil.copy2(model/"source.spm",target/"sentencepiece.model")
+        model.rename(target/"model")
+        for name in ("LICENSE","NOTICE"):
+            if (download/name).is_file():shutil.copy2(download/name,target/name)
+        (target/"metadata.json").write_text(json.dumps({"from_code":f,"to_code":t,"kind":"paar","source":entry["repo"],"revision":entry["revision"],"license":"Apache-2.0"}),encoding="utf-8")
+        dest=installed_path(f,t)
+        if dest.exists():shutil.rmtree(dest)
+        target.rename(dest)
+        print("Server model installed:",entry["file"],flush=True)
+
 def prepare(f,t):
     if installed(f,t): return
     MODEL_ROOT.mkdir(parents=True,exist_ok=True)
     entry=MANIFEST[key(f,t)]
+    if entry.get("kind")=="paar":
+        prepare_paar(f,t,entry)
+        return
     if entry.get("kind")=="opus":
         prepare_opus(f,t,entry)
         return
@@ -253,7 +289,7 @@ def _download(f,t):
 
 def ensure_route(f,t):
     if not deps_ready():
-        raise ModelError("Server translation dependencies are missing. Update Render's Build Command using the 2.5.8 README.")
+        raise ModelError("Server translation dependencies are missing. Update Render's Build Command using the 2.5.9 README.")
     pairs=route(f,t)
     missing=[(a,b) for a,b in pairs if not installed(a,b)]
     if not missing: return pairs
@@ -307,43 +343,96 @@ def _translate_direction(text,f,t):
     tr,sp,target_sp,prefix=_load(f,t)
     lines=[[] for _ in text.split("\n")]
     batch=[]; indices=[]
+    entry=MANIFEST[key(f,t)]
+    source_prefix=entry.get("source_prefix","")
+    compact=entry.get("kind")=="paar"
+    token_limit=127 if compact else 200
+    def suspicious(hyp,part,limit):
+        # Full decode limit is likely truncation; repeated 4-token blocks are a
+        # strong sign of model failure, not valid translation.
+        if not hyp or len(hyp)>=limit:return True
+        if len(hyp)>max(24,len(part)*5+16):return True
+        for span in range(1,min(12,len(hyp)//4)+1):
+            for i in range(0,len(hyp)-span*4+1):
+                unit=hyp[i:i+span]
+                if unit*4==hyp[i:i+span*4]:return True
+        return False
     def flush():
         if not batch:return
-        opts={"beam_size":BEAM_SIZE,"max_decoding_length":384,"replace_unknowns":True,"max_batch_size":4}
-        if prefix: opts["target_prefix"]=[[prefix] for _ in batch]
-        for i,result in zip(indices,tr.translate_batch(list(batch),**opts)):
+        limit=min(384,max(32,4*max(map(len,batch))+16))
+        opts={"beam_size":BEAM_SIZE,"max_decoding_length":limit,"replace_unknowns":True,"max_batch_size":4}
+        if prefix:opts["target_prefix"]=[[prefix] for _ in batch]
+        results=tr.translate_batch(list(batch),**opts)
+        for i,part,result in zip(indices,batch,results):
             hyp=result.hypotheses[0]
-            if prefix and hyp and hyp[0]==prefix: hyp=hyp[1:]
+            if suspicious(hyp,part,limit):
+                retry_limit=min(384,max(64,len(part)*5+24))
+                retry={"beam_size":2,"max_decoding_length":retry_limit,"repetition_penalty":1.15,"no_repeat_ngram_size":4,"replace_unknowns":True}
+                if prefix:retry["target_prefix"]=[[prefix]]
+                hyp=tr.translate_batch([part],**retry)[0].hypotheses[0]
+                if suspicious(hyp,part,retry_limit):raise ModelError("Server model produced a repetitive or incomplete translation","quality")
+            if prefix and hyp and hyp[0]==prefix:hyp=hyp[1:]
+            if compact:hyp=[p for p in hyp if p!="</s>"]
             out=target_sp.decode(hyp).strip()
-            if not out: raise ModelError("Server model produced an empty translation")
+            if not out:raise ModelError("Server model produced an empty translation")
+            # A target in another writing system must contain that script
+            # for ordinary prose, while names/digits/URLs may remain unchanged.
             lines[i].append(out)
         batch.clear();indices.clear()
     for i,line in enumerate(text.split("\n")):
         for chunk in _segments(line):
             tokens=sp.encode(chunk,out_type=str)
-            for j in range(0,len(tokens),200):
-                batch.append(tokens[j:j+200]);indices.append(i)
+            # A compact model was trained with a 128-token input context.
+            # Split rather than truncating; append its required end-of-source token.
+            for j in range(0,len(tokens),token_limit):
+                part=([source_prefix] if source_prefix else [])+tokens[j:j+token_limit]
+                if compact:part.append("</s>")
+                batch.append(part);indices.append(i)
                 if len(batch)>=4:flush()
     flush()
     return "\n".join(" ".join(parts) for parts in lines).strip()
 
+from functools import lru_cache
+@lru_cache(maxsize=2)
+def converter(direction):
+    from opencc import OpenCC
+    return OpenCC(direction)
+
 def translate(text,f,t):
+    traditional_source=f in ("zh-TW","zt")
+    traditional_target=t in ("zh-TW","zt")
+    if f==t:return text
     pairs=ensure_route(f,t)
-    if not pairs: return text
+    if not pairs and not (traditional_source or traditional_target):return text
     if not INFERENCE.acquire(timeout=20):
         raise ModelError("Server translation is busy. Retrying shortly.","busy")
     try:
+        if traditional_source:text=converter("t2s").convert(text)
         for a,b in pairs: text=_translate_direction(text,a,b)
+        if traditional_target:text=converter("s2t").convert(text)
         return text
     finally:
         INFERENCE.release()
+
+def language_coverage():
+    languages=json.loads((ROOT/"app-languages.json").read_text(encoding="utf-8"))
+    result={}
+    for lang in languages:
+        def direction(f,t):
+            try:
+                pairs=route(f,t)
+                return "ready" if all(installed(*p) for p in pairs) else "prepare on server"
+            except ModelError:return "external fallback only"
+        result[lang]={"fromEnglish":direction("en",lang),"toEnglish":direction(lang,"en")}
+    return result
 
 def status():
     with LOCK:
         pending=list(PENDING)
     installed_list=[k for k in MANIFEST if installed(*k.split(">"))]
     return {
-        "engine":"LinguaFlow server (Argos/OPUS-MT/CTranslate2)",
+        "engine":"LinguaFlow server (Argos/OPUS-MT/Paar/CTranslate2)",
+        "compactIndicDirections":[k for k,e in MANIFEST.items() if e.get("kind")=="paar"],
         "activeDirection":ACTIVE[0] if ACTIVE else None,
         "beamSize":BEAM_SIZE,
         "dependenciesAvailable":deps_ready(),
@@ -352,6 +441,7 @@ def status():
         "directDirections":len(MANIFEST),
         "installedDirections":installed_list,
         "supportedDirections":sorted(MANIFEST),
+        "languageCoverage":language_coverage(),
         "preparing":pending
     }
 
@@ -367,7 +457,17 @@ def bootstrap():
         ("The dog is sleeping.","en","hi",r"[\u0900-\u097f]"),
         ("मैं घर जा रहा हूँ।","hi","en",r"(?i)\b(home|house)\b"),
         ("The dog is sleeping.","en","mr",r"[\u0900-\u097f]"),
-        ("मी घरी जात आहे.","mr","en",r"(?i)\b(home|house)\b")
+        ("मी घरी जात आहे.","mr","en",r"(?i)\b(home|house)\b"),
+        ("The dog is sleeping.","en","as",r"[\u0980-\u09ff]"),
+        ("মই ঘৰলৈ গৈ আছোঁ।","as","en",r"[A-Za-z]"),
+        ("The dog is sleeping.","en","bn",r"[\u0980-\u09ff]"),
+        ("আমি বাড়ি যাচ্ছি।","bn","en",r"[A-Za-z]"),
+        ("The dog is sleeping.","en","bg",r"[\u0400-\u04ff]"),
+        ("Кучето спи.","bg","en",r"[A-Za-z]"),
+        ("The dog is sleeping.","en","zh-CN",r"[\u3400-\u9fff]"),
+        ("我正在吃饭。","zh-CN","en",r"[A-Za-z]"),
+        ("The dog is sleeping.","en","zh-TW",r"[\u3400-\u9fff]"),
+        ("我正在吃飯。","zh-TW","en",r"[A-Za-z]")
     ]
     results=[]
     for phrase,f,t,pattern in tests:
@@ -376,6 +476,15 @@ def bootstrap():
             raise RuntimeError("Real translation smoke test failed for "+f+" → "+t+": "+result)
         print("PASS independent online engine:",f,"→",t,":",result,flush=True)
         results.append({"source":f,"target":t,"result":result})
+    # Release the last model before auxiliary library smoke checks.
+    global ACTIVE
+    if ACTIVE:
+        ACTIVE[1].unload_model()
+        ACTIVE=None
+        gc.collect()
+    # Check full disclosed voice coverage plus actual WAV synthesis.
+    subprocess.run([sys.executable,str(ROOT/"speech_synth.py")],check=True,timeout=90)
+    subprocess.run([sys.executable,"-c","from romanize_server import romanize; from opencc import OpenCC; assert romanize('你好','zh-CN'); assert romanize('বাংলা','bn'); assert romanize('অসমীয়া','as'); assert OpenCC('s2t').convert('汉语') == '漢語'; print('PASS romanization and Chinese script conversion')"],check=True,timeout=90,cwd=ROOT)
     marker.write_text(json.dumps(results,ensure_ascii=False),encoding="utf-8")
     print("Server translation build checks passed",flush=True)
 

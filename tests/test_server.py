@@ -28,7 +28,7 @@ class Tests(unittest.TestCase):
         return self.request('/api/online',{'text':q,'source':f,'target':t,**kw})
     def test_health_diagnostics_and_cors(self):
         status,obj,_=self.request('/api/health')
-        self.assertEqual((status,obj['version']),(200,'2.5.8'))
+        self.assertEqual((status,obj['version']),(200,'2.5.9'))
         self.assertEqual(self.request('/api/diagnostics')[1]['serverEngine']['directDirections'],len(m.MANIFEST))
         self.assertEqual(self.request('/api/online',method='OPTIONS')[0],204)
         self.assertEqual(self.request('/api/online',method='OPTIONS',origin='https://other.example')[0],403)
@@ -48,6 +48,18 @@ class Tests(unittest.TestCase):
             with self.subTest(code=code),patch.object(m,'translate',side_effect=m.ModelError('mock',code)):
                 status,res,_=self.online()
                 self.assertEqual((status,res['code']),(expected,code))
+    def test_auxiliary(self):
+        with patch.object(server.speech_synth,'synthesize',return_value=b'RIFF'+b'0'*1200) as voice:
+            status,body,headers=self.request('/api/speech',{'text':'নমস্কার','language':'bn','rate':0.75})
+            self.assertEqual(status,200);self.assertEqual(body[:4],b'RIFF')
+            self.assertEqual(headers['Content-Type'],'audio/wav');voice.assert_called_once_with('নমস্কার','bn',0.75)
+        with patch.object(server.romanize_server,'romanize',return_value='nǐ hǎo'):
+            self.assertEqual(self.request('/api/romanize',{'text':'你好','language':'zh-CN'})[1]['romanization'],'nǐ hǎo')
+        self.assertEqual(self.request('/api/speech',{'text':'x','language':'bad'})[0],400)
+        self.assertEqual(self.request('/api/speech',{'text':'x','language':'mr'},origin='https://bad.example')[0],403)
+    def test_bengali_romanization(self):
+        self.assertTrue(server.romanize_server.romanize('বাংলা','bn').startswith('bā'))
+        self.assertEqual(server.romanize_server.romanize('Hello','en'),'')
     def test_bad_request_and_private_paths(self):
         self.assertEqual(self.online(q='')[0],400)
         self.assertEqual(self.request('/api/online',{'text':'hello','source':'en','target':'es'},origin='https://bad.example')[0],403)
@@ -67,12 +79,14 @@ class ModelTests(unittest.TestCase):
     def test_routes(self):
         self.assertEqual(m.route('en','es'),[('en','es')]);self.assertEqual(m.route('es','en'),[('es','en')])
         self.assertEqual(m.route('fr','de'),[('fr','en'),('en','de')])
-        self.assertEqual(m.route('en','zh-TW'),[('en','zt')])
+        self.assertEqual(m.route('en','zh-TW'),[('en','zh')])
         self.assertEqual(m.route('tl','en'),[('tl','en')])
         self.assertEqual(m.route('en','mr'),[('en','mr')])
         self.assertEqual(m.route('mr','en'),[('mr','en')])
         self.assertEqual(m.route('hi','mr'),[('hi','en'),('en','mr')])
-        with self.assertRaises(m.ModelError):m.route('as','en')
+        self.assertEqual(m.route('as','en'),[('as','en')])
+        self.assertEqual(m.route('en','as'),[('en','as')])
+        self.assertEqual(m.route('zh-TW','zh-CN'),[])
     def make_zip(self,p,unsafe=False):
         with zipfile.ZipFile(p,'w') as z:
             z.writestr('pair/metadata.json',json.dumps({'from_code':'en','to_code':'es'}))
@@ -126,6 +140,28 @@ class ModelTests(unittest.TestCase):
             build('weights.npz',True)
             with self.assertRaises(m.ModelError):m.extract_opus(a,p/'unsafe')
             self.assertFalse((p/'escape.txt').exists())
+    def test_assamese_prefix_and_coverage(self):
+        tr=MagicMock();tr.translate_batch.return_value=[MagicMock(hypotheses=[['নমস্কাৰ']])]
+        sp=MagicMock();sp.encode.return_value=['hello'];sp.decode.return_value='নমস্কাৰ'
+        with patch.object(m,'_load',return_value=(tr,sp,sp,'')):
+            self.assertEqual(m._translate_direction('Hello','en','as'),'নমস্কাৰ')
+        self.assertEqual(tr.translate_batch.call_args.args[0],[['hello','</s>']])
+        self.assertEqual(m.MANIFEST['en>as']['standard']['source_prefix'],'>>asm<<')
+        self.assertEqual(len(m.language_coverage()),79)
+    def test_repetitive_output_rejected_or_retried(self):
+        tr=MagicMock();tr.translate_batch.side_effect=[
+            [MagicMock(hypotheses=[['好']*20])],[MagicMock(hypotheses=[['你好']])]]
+        sp=MagicMock();sp.encode.return_value=['hello'];sp.decode.return_value='你好'
+        with patch.object(m,'_load',return_value=(tr,sp,sp,'')):
+            self.assertEqual(m._translate_direction('Hello','en','zh'),'你好')
+        self.assertEqual(tr.translate_batch.call_count,2)
+        self.assertEqual(tr.translate_batch.call_args.kwargs['no_repeat_ngram_size'],4)
+    def test_chinese_conversion(self):
+        with patch.object(m,'ensure_route',return_value=[('en','zh')]),patch.object(m,'_translate_direction',return_value='汉语') as translate,patch.object(m,'converter') as cv:
+            cv.return_value.convert.return_value='漢語'
+            self.assertEqual(m.translate('Chinese','en','zh-TW'),'漢語')
+            translate.assert_called_once_with('Chinese','en','zh')
+            cv.assert_called_once_with('s2t')
     def test_model_urls(self):
         f=m.MANIFEST['en>es']['file']
         self.assertTrue(m.permitted_url(m.PRIMARY+f,f))

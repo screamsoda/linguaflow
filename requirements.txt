@@ -4,3 +4,10 @@ sentencepiece==0.2.1
 numpy==1.26.4
 
 PyYAML==6.0.2
+espeakng-loader==0.2.4
+opencc-python-reimplemented==0.1.7
+pypinyin==0.55.0
+anyascii==0.3.3
+pykakasi==2.3.0
+
+huggingface-hub==0.36.0
