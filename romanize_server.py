@@ -28,6 +28,9 @@ def indic(text,lang):
 
 def romanize(text,lang):
     if lang=='en' or not text or LATIN_ONLY(text):return ''
+    if lang=='ar':
+        from arabic_roman import romanize_arabic
+        return romanize_arabic(text)
     with LOCK:
         if lang in ('zh-CN','zh-TW','zh','zt'):
             from pypinyin import lazy_pinyin, Style

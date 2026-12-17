@@ -2,11 +2,39 @@
 (function(root){
 'use strict';
 const NATURAL=new Set(['as','bn','mr','bg','tl','ar','vi','ta','gu','km']);
-const VERSION='2.5.11';
+const VERSION='2.5.12';
 function createSpeechPlayer({strict,backend,done,boundary,progress=()=>{},voicePreference=()=> 'auto',env=root}){
- let active=null;
+ let active=null, prepared=null;
  const audioCache=new Map();let cacheBytes=0;
  const neuralMode=s=>s.mode==='natural'||(s.mode==='fast'&&NATURAL.has(s.lang));
+ function cancelPrepare(){if(prepared){prepared.abort.abort();prepared=null;}}
+ function stash(key,blob,engine){
+   if(blob.size>4*1024*1024)return;
+   const old=audioCache.get(key);if(old)cacheBytes-=old.blob.size;
+   audioCache.delete(key);audioCache.set(key,{blob,engine,when:Date.now()});cacheBytes+=blob.size;
+   while(cacheBytes>4*1024*1024||audioCache.size>32){const k=audioCache.keys().next().value;cacheBytes-=audioCache.get(k).blob.size;audioCache.delete(k);}
+ }
+ function preparePart(lang,part){
+   if(strict()||!NATURAL.has(lang)||!['auto','fast'].includes(voicePreference())||!part?.text?.trim())return;
+   let base;try{base=backend();}catch{return;}
+   const key=JSON.stringify([base,lang,part.text]);
+   const cached=audioCache.get(key);
+   if(cached&&Date.now()-cached.when<300000||prepared?.key===key)return;
+   if(cached){audioCache.delete(key);cacheBytes-=cached.blob.size;}
+   cancelPrepare();
+   const abort=new AbortController(),p={key,abort,promise:null};prepared=p;
+   p.promise=(async()=>{
+     const timer=setTimeout(()=>abort.abort(),105000);
+     try{
+       const r=await env.fetch(base+'/api/speech',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:part.text,language:lang,rate:1,voiceMode:'natural'}),signal:abort.signal,cache:'no-store'});
+       if(!r.ok)return null;
+       const engine=r.headers?.get('X-LinguaFlow-Voice')||'',blob=await r.blob();
+       if(!engine.includes('neural')||blob.size<1000||!blob.type.includes('audio/')||abort.signal.aborted)return null;
+       stash(key,blob,engine);return {blob,engine};
+     }catch{return null;}finally{clearTimeout(timer);if(prepared===p)prepared=null;}
+   })();
+ }
+ function prepare(text,lang){if(active)return;preparePart(lang,chunks(String(text),110)[0]);}
  function current(s){return active===s&&!s.finished;}
  function cleanup(s){
    clearTimeout(s.timer);s.timer=null;
@@ -17,6 +45,7 @@ function createSpeechPlayer({strict,backend,done,boundary,progress=()=>{},voiceP
  }
  function finish(s,ok,message){
    if(!current(s))return;
+   if(!ok)cancelPrepare();
    s.finished=true;active=null;cleanup(s);
    try{env.speechSynthesis?.cancel();}catch{}
    done(s.id,ok,message);
@@ -88,6 +117,13 @@ function createSpeechPlayer({strict,backend,done,boundary,progress=()=>{},voiceP
      const voiceMode=neuralMode(s)?'natural':'basic';
      const requestStart=Date.now();
      const cacheKey=JSON.stringify([base,s.lang,part.text]);
+     const pending=voiceMode==='natural'&&prepared?.key===cacheKey?prepared:null;
+     if(pending){
+       progress('Finishing prepared natural speech…');
+       const ready=await pending.promise;
+       if(!current(s))return;
+       if(ready){await playBlob(s,ready.blob,ready.engine,s.rate,'prepared audio',Date.now()-requestStart);return;}
+     }
      const cached=voiceMode==='natural'?audioCache.get(cacheKey):null;
      if(cached&&Date.now()-cached.when<300000){
        audioCache.delete(cacheKey);audioCache.set(cacheKey,cached);
@@ -116,11 +152,7 @@ function createSpeechPlayer({strict,backend,done,boundary,progress=()=>{},voiceP
      const load=r.headers?.get('X-LinguaFlow-Speech-Load-Ms');
      const inference=r.headers?.get('X-LinguaFlow-Speech-Infer-Ms');
      const detail=[state,load&&load!=='0'?'load '+(Number(load)/1000).toFixed(1)+' s':'',inference?'synthesis '+(Number(inference)/1000).toFixed(1)+' s':''].filter(Boolean).join(' · ');
-     if(voiceMode==='natural'&&blob.size<=4*1024*1024){
-       const old=audioCache.get(cacheKey);if(old)cacheBytes-=old.blob.size;
-       audioCache.set(cacheKey,{blob,engine,when:Date.now()});cacheBytes+=blob.size;
-       while(cacheBytes>4*1024*1024||audioCache.size>32){const k=audioCache.keys().next().value;cacheBytes-=audioCache.get(k).blob.size;audioCache.delete(k);}
-     }
+     if(voiceMode==='natural')stash(cacheKey,blob,engine);
      await playBlob(s,blob,engine,playbackRate,detail,Date.now()-requestStart);
    }catch(e){if(current(s))finish(s,false,e.name==='NotAllowedError'?'Playback blocked by browser. Click Listen again or allow audio playback.':('Speech could not play: '+(e.name==='AbortError'?'Server speech timed out. Render may be waking up; try again.':e.message)));}
  }
@@ -135,6 +167,7 @@ function createSpeechPlayer({strict,backend,done,boundary,progress=()=>{},voiceP
    audio.onended=()=>{if(current(s)){s.index++;next(s);}};
    audio.onerror=()=>finish(s,false,'Server audio could not be played.');
    if(!s.paused)await audio.play();
+   if(current(s)&&neuralMode(s)&&s.parts[s.index+1])preparePart(s.lang,s.parts[s.index+1]);
  }
  function speak(text,lang,locale,rate,id){
    stop();
@@ -145,7 +178,7 @@ function createSpeechPlayer({strict,backend,done,boundary,progress=()=>{},voiceP
  }
  function pause(){const s=active;if(!s)return;s.paused=true;if(s.audio)s.audio.pause();else if(s.utter)env.speechSynthesis.pause();}
  function resume(){const s=active;if(!s)return;s.paused=false;if(s.audio)s.audio.play().catch(e=>finish(s,false,e.message));else if(s.utter){env.speechSynthesis.resume();}else if(s.waiting)next(s);}
- return {speak,stop,pause,resume,chooseVoice};
+ return {speak,stop,pause,resume,chooseVoice,prepare,cancelPrepare};
 }
 root.LFSpeech={createSpeechPlayer};
 if(typeof module!=='undefined')module.exports={createSpeechPlayer};

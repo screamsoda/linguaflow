@@ -35,7 +35,7 @@ IDLE_TIMER=None
 IDLE_GENERATION=0
 TIMING=threading.local()
 WARM_ENABLED=os.getenv("LF_KEEP_VOICE_WARM","1")!="0"
-VOICE_IDLE_SECONDS=90
+VOICE_IDLE_SECONDS=max(30,min(300,int(os.getenv("LF_VOICE_IDLE_SECONDS","180"))))
 
 class NeuralSpeechError(Exception): pass
 
@@ -48,7 +48,7 @@ def installed(lang):
 def verified(lang):
     try:
         marker = json.loads((model_dir(lang)/"verified.json").read_text())
-        return installed(lang) and marker["revision"] == VOICES[lang][2] and marker["waveBytes"] > 1000 and marker.get("speechBuild")==2511
+        return installed(lang) and marker["revision"] == VOICES[lang][2] and marker["waveBytes"] > 1000 and marker.get("speechBuild")==2512
     except (OSError, ValueError, KeyError, TypeError):
         return False
 
@@ -404,7 +404,7 @@ def bootstrap():
                 wav,cold=worker.request(v[4])
                 wav2,warm=worker.request(v[4].split()[0]+" "+v[4].split()[-1])
             finally:worker.close()
-            marker.write_text(json.dumps({"revision":v[2],"waveBytes":len(wav),"speechBuild":2511,
+            marker.write_text(json.dumps({"revision":v[2],"waveBytes":len(wav),"speechBuild":2512,
                 "coldMs":cold.get("loadMs",0)+cold.get("inferMs",0),"warmMs":warm.get("inferMs",0)}),encoding="utf-8")
             print("PASS neural speech:",lang,v[0],len(wav),"bytes; cold",cold,"warm",warm,flush=True)
         except Exception as e:

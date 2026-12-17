@@ -35,7 +35,7 @@ const wait=()=>new Promise(r=>setImmediate(r));
  player.speak('বাংলা','bn','bn-IN',1,'basic-refused');await wait();
  assert.equal(audios.length,count);assert.match(results.pop()[2],/did not identify a neural voice/);
  // Endpoint recovery when current server version is deployed.
- fetchImpl=async url=>url.endsWith('/api/speech')?{ok:false,status:404}:url.endsWith('/api/health')?{json:async()=>({version:'2.5.11'})}:wav();
+ fetchImpl=async url=>url.endsWith('/api/speech')?{ok:false,status:404}:url.endsWith('/api/health')?{json:async()=>({version:'2.5.12'})}:wav();
  player.speak('नमस्कार पुन्हा','mr','mr-IN',1,'alias');await wait();
  assert.equal(requests.at(-1).url,'https://example.com/api/tts');
  player.stop();assert.equal(results.pop()[0],'alias');

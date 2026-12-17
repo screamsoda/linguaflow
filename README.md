@@ -1,4 +1,32 @@
-# LinguaFlow Web 2.5.11 — faster voice playback and expanded translation
+# LinguaFlow Web 2.5.12 — faster voice playback and expanded translation
+
+## What's new in 2.5.12
+
+- Natural voices and all prior translation models are unchanged. The first
+  natural-voice segment is now prepared in the background after pressing
+  Translate (toggle Settings → Speech playback → Prepare natural audio after
+  translating). Listen reuses the same in-flight request or cached audio.
+  This is enabled by default for the ten natural server voices, not strict
+  offline/system voice mode. It uses server CPU even if you do not listen.
+- During long neural playback, the next segment is requested while the
+  current segment plays. Stop cancels pending browser requests. A server
+  that already started inference may still finish it.
+- Idle voice-worker retention is now 180 seconds (LF_VOICE_IDLE_SECONDS is
+  adjustable from 30 to 300). Memory guards still evict it as needed.
+- Arabic now uses curated Modern Standard Arabic words and phrases, written
+  diacritics, shadda, sun-letter articles and a transparent spelling fallback.
+  For unknown unvowelled forms, “some short vowels unwritten” means the
+  output is a transliteration, not a guessed pronunciation. English and
+  other Latin-only text still omit romanization. Arabic examples:
+  صباح الخير → ṣabāḥ al-khayr; مَرْحَبًا → marḥaban.
+- Important: the source-code changes were tested with mocked requests and
+  synthetic audio. They do not establish first-utterance Render latency.
+  A new short utterance from Translate & Speak still needs model inference;
+  the free instance may remain slow. A larger CPU allocation or a local
+  backend is the next step if warm synthesis remains slow. Do not downgrade
+  the voice quality just to obtain a misleading speed improvement.
+- Use all extracted files, including arabic_roman.py and arabic_data.json.
+  No additional requirements or changes to the existing Build Command.
 
 ## Upgrade the existing GitHub / Render deployment
 
@@ -15,7 +43,7 @@
    may take considerably longer, especially OPUS archive conversion.
    No API key or browser/phone language pack is required. The weights are
    downloaded only to the server, not included in the source ZIP.
-4. Check https://linguaflow-nx3y.onrender.com/api/health for version 2.5.11.
+4. Check https://linguaflow-nx3y.onrender.com/api/health for version 2.5.12.
    Then reload https://screamsoda.github.io/linguaflow/ with Ctrl+Shift+R.
    The GitHub and Render versions must both be current.
 
@@ -69,7 +97,7 @@ and experimental Filipino. Added Piper Arabic (Kareem, Jordan), Vietnamese
 languages). The Piper runtime is 1.5.0; these newer voices need at least 1.5.
 
 - Instead of constructing an ONNX voice model anew for each utterance, the
-  server retains one isolated voice worker for up to 90 seconds between
+  server retains one isolated voice worker for up to 180 seconds between
   requests. It processes one request at a time; switching voice or loading a
   large translation model releases it. Container memory checks may also evict
   a voice. Small translation models can coexist with a warm voice only when
@@ -139,8 +167,10 @@ Local regression checks:
     python -m unittest discover -s tests -v
     node tests/test_client.cjs
     node tests/test_speech.cjs
+    node tests/test_prefetch.cjs
+    node tests/test_romanization.cjs
 
-25 Python tests and both JS suites passed, including actual mock child
+28 Python tests and four JS suites passed, including actual mock child
 process audio framing, worker reuse, memory guard, audio cache, markup
 retry, bidirectional routes, offline isolation and playback cancellation.
 All inline scripts checked for valid syntax. Test WAV and mocked

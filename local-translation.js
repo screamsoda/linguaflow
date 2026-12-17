@@ -21,7 +21,7 @@
   }
   function workerCall(op, args={}, progress=()=>{}) {
     if (!worker) {
-      worker = new Worker(new URL('./translation-worker.js?v=2511', location.href), {type:'module'});
+      worker = new Worker(new URL('./translation-worker.js?v=2512', location.href), {type:'module'});
       worker.onmessage = ({data:m}) => {
         const job = jobs.get(m.id); if (!job) return;
         if (m.type === 'progress') { job.progress(m.message); return; }

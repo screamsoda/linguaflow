@@ -99,7 +99,7 @@ def transfer(url, dest, filename, max_archive=MAX_ARCHIVE):
     if not permitted_url(url, filename):
         raise ModelError("Model URL is not allowlisted")
     started=time.monotonic()
-    with build_opener(ModelRedirect(filename)).open(Request(url,headers={"User-Agent":"LinguaFlow/2.5.11"}), timeout=30) as resp:
+    with build_opener(ModelRedirect(filename)).open(Request(url,headers={"User-Agent":"LinguaFlow/2.5.12"}), timeout=30) as resp:
         length=resp.headers.get("Content-Length")
         if length and int(length)>max_archive:
             raise ModelError("Model exceeds the cloud server's package size limit")
@@ -294,7 +294,7 @@ def _download(f,t):
 
 def ensure_route(f,t):
     if not deps_ready():
-        raise ModelError("Server translation dependencies are missing. Update Render's Build Command using the 2.5.11 README.")
+        raise ModelError("Server translation dependencies are missing. Update Render's Build Command using the 2.5.12 README.")
     pairs=route(f,t)
     missing=[(a,b) for a,b in pairs if not installed(a,b)]
     if not missing: return pairs
@@ -459,7 +459,7 @@ def language_coverage():
     return result
 
 def additional_build_results():
-    try:return json.loads((MODEL_ROOT/"extra-verified-2511.json").read_text(encoding="utf-8"))
+    try:return json.loads((MODEL_ROOT/"extra-verified-2512.json").read_text(encoding="utf-8"))
     except (OSError,ValueError):return {}
 
 def status():
@@ -516,7 +516,7 @@ def bootstrap():
         results.append({"source":f,"target":t,"result":result})
     # New languages are prepared and exercised independently so a failed
     # experimental/optional direction cannot block the existing deployment.
-    extra_marker=MODEL_ROOT/"extra-verified-2511.json"
+    extra_marker=MODEL_ROOT/"extra-verified-2512.json"
     extra_marker.unlink(missing_ok=True)
     extra_samples={
         ("en","ta"):("The dog is sleeping.",r"நாய்"),
