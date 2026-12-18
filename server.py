@@ -9,7 +9,7 @@ from collections import OrderedDict
 from email.utils import parsedate_to_datetime
 import json, os, time, webbrowser, threading
 
-VERSION = '2.5.14'
+VERSION = '2.5.15'
 import server_models
 import speech_synth, romanize_server, neural_speech
 ALLOWED = {('translate.googleapis.com', '/translate_a/single'),

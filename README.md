@@ -1,4 +1,4 @@
-# LinguaFlow Web 2.5.14 — faster voice playback and expanded translation
+# LinguaFlow Web 2.5.15 — faster voice playback and expanded translation
 
 ## New in this release
 
@@ -78,7 +78,7 @@ not load the entire lesson. No API key or desktop companion is needed.
    may take considerably longer, especially OPUS archive conversion.
    No API key or browser/phone language pack is required. The weights are
    downloaded only to the server, not included in the source ZIP.
-4. Check https://linguaflow-nx3y.onrender.com/api/health for version 2.5.14.
+4. Check https://linguaflow-nx3y.onrender.com/api/health for version 2.5.15.
    Then reload https://screamsoda.github.io/linguaflow/ with Ctrl+Shift+R.
    The GitHub and Render versions must both be current.
 
@@ -256,3 +256,9 @@ scripts and is omitted for Latin-only text.
 - ONNX Runtime: https://github.com/microsoft/onnxruntime
 - eSpeak NG: https://github.com/espeak-ng/espeak-ng (GPL-3.0)
 - OpenCC, pypinyin, pykakasi, AnyAscii (see package license notices).
+
+## 2.5.15 — bundled travel guide and live scan improvements
+- 50 travel destinations and 103 named sub-sites, with 118 distinct packaged JPEG photographs and in-app credits. Where a matching sub-site photograph is unavailable, a related area picture is labelled; no remote photo search is required. All guide text, locations, maps, and photos are part of the app. The local map is a relative-location schematic, not a street map.
+- English, Simplified Chinese, and Traditional Chinese guide Q&A and descriptions are bundled, including tone-marked Pinyin. Other language pairs translate questions and answers separately through the existing translation service; translation quality and availability vary. Bundled Chinese is machine translated and Pinyin is generated; it is not a certified translation.
+- Live OCR: select the actual video tab/app, choose its source language, and use subtitle-band/custom crop to isolate captions. Web preview, confidence filtering, contrast mode, and independent translation queue. Android/Quest report permission and frame status; capture and translation run independently. Auto-detection uses the selected language as a hint for short captions.
+- Clear captured text works during or after a continuous scan; clear scanned text resets manual OCR. Save any transcript you want to keep first. Screen sharing and camera access depend on OS and browser/device permissions; protected video may not be capturable.
