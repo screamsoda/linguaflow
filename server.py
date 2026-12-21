@@ -9,7 +9,7 @@ from collections import OrderedDict
 from email.utils import parsedate_to_datetime
 import json, os, time, webbrowser, threading
 
-VERSION = '2.5.15'
+VERSION = '2.5.16'
 import server_models
 import speech_synth, romanize_server, neural_speech
 ALLOWED = {('translate.googleapis.com', '/translate_a/single'),
@@ -128,9 +128,9 @@ class Handler(SimpleHTTPRequestHandler):
             mode=body.get('voiceMode','auto')
             if mode not in ('auto','natural','basic') or not isinstance(rate,(int,float)) or not 0.5<=rate<=2:
                 return self.reply(400,{'error':'Invalid voice mode or speech speed'})
-            if mode=='natural' or (mode=='auto' and lang in neural_speech.VOICES):
+            if mode=='natural' or (mode=='auto' and neural_speech.supports(lang)):
                 data=neural_speech.synthesize(lang,text)
-                engine=neural_speech.VOICES[lang][0]
+                engine=neural_speech.engine_name(lang)
                 playback_rate=rate
                 timing=neural_speech.last_timing()
             else:

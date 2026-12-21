@@ -28,7 +28,7 @@ class Tests(unittest.TestCase):
         return self.request('/api/online',{'text':q,'source':f,'target':t,**kw})
     def test_health_diagnostics_and_cors(self):
         status,obj,_=self.request('/api/health')
-        self.assertEqual((status,obj['version']),(200,'2.5.15'))
+        self.assertEqual((status,obj['version']),(200,'2.5.16'))
         self.assertEqual(self.request('/api/diagnostics')[1]['serverEngine']['directDirections'],len(m.MANIFEST))
         self.assertEqual(self.request('/api/online',method='OPTIONS')[0],204)
         self.assertEqual(self.request('/api/online',method='OPTIONS',origin='https://other.example')[0],403)
@@ -69,13 +69,14 @@ class Tests(unittest.TestCase):
                     self.assertEqual(headers['X-LinguaFlow-Playback-Rate'],'0.75')
                     self.assertIn('X-LinguaFlow-Voice',headers['Access-Control-Expose-Headers'])
             self.assertEqual(self.request('/api/tts',{'text':'नमस्कार','language':'mr','voiceMode':'natural'})[0],200)
-            self.assertEqual(synth.call_count,len(n.VOICES)+1)
+            self.assertEqual(self.request('/api/speech',{'text':'你好嗎','language':'zh-TW','voiceMode':'natural'})[0],200)
+            self.assertEqual(synth.call_count,len(n.VOICES)+2)
             self.assertEqual(self.request('/api/speech',{'text':'hello','language':'en','voiceMode':'bad'})[0],400)
         with patch.object(n,'synthesize',side_effect=n.NeuralSpeechError('Natural voice not ready')):
             self.assertEqual(self.request('/api/speech',{'text':'Kumusta','language':'tl'})[0],422)
         info=self.request('/api/speech')[1]
-        self.assertEqual(set(info['neuralVoices']),set(n.VOICES))
-        self.assertEqual(info['version'],'2.5.15')
+        self.assertEqual(set(info['neuralVoices']),set(n.VOICES)|{'zh-TW'})
+        self.assertEqual(info['version'],'2.5.16')
         self.assertEqual(self.request('/.lf-voice-models/as/verified.json')[0],404)
     def test_bengali_romanization(self):
         self.assertTrue(server.romanize_server.romanize('বাংলা','bn').startswith('bā'))

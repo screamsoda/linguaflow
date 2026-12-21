@@ -25,7 +25,7 @@ const wait=()=>new Promise(r=>setImmediate(r));
  assert.equal(audios[0].paused,false);
  player.pause();assert.equal(audios[0].paused,true);player.resume();assert.equal(audios[0].paused,false);
  audios[0].onended();assert.deepEqual(results.pop(),['1',true,'Finished speaking.']);
- for(const [lang,locale] of [['as','as-IN'],['bn','bn-IN'],['bg','bg-BG'],['tl','fil-PH'],['ar','ar-SA'],['vi','vi-VN'],['ta','ta-IN'],['gu','gu-IN'],['km','km-KH']]){
+ for(const [lang,locale] of [['as','as-IN'],['bn','bn-IN'],['bg','bg-BG'],['tl','fil-PH'],['ar','ar-SA'],['vi','vi-VN'],['ta','ta-IN'],['gu','gu-IN'],['km','km-KH'],['de','de-DE'],['es','es-ES'],['hi','hi-IN'],['zh-CN','zh-CN'],['zh-TW','zh-TW']]){
    player.speak('Test speech',lang,locale,1,lang);await wait();
    assert.equal(JSON.parse(requests.at(-1).opts.body).voiceMode,'natural');
    player.stop();assert.equal(results.pop()[0],lang);
@@ -35,7 +35,7 @@ const wait=()=>new Promise(r=>setImmediate(r));
  player.speak('বাংলা','bn','bn-IN',1,'basic-refused');await wait();
  assert.equal(audios.length,count);assert.match(results.pop()[2],/did not identify a neural voice/);
  // Endpoint recovery when current server version is deployed.
- fetchImpl=async url=>url.endsWith('/api/speech')?{ok:false,status:404}:url.endsWith('/api/health')?{json:async()=>({version:'2.5.15'})}:wav();
+ fetchImpl=async url=>url.endsWith('/api/speech')?{ok:false,status:404}:url.endsWith('/api/health')?{json:async()=>({version:'2.5.16'})}:wav();
  player.speak('नमस्कार पुन्हा','mr','mr-IN',1,'alias');await wait();
  assert.equal(requests.at(-1).url,'https://example.com/api/tts');
  player.stop();assert.equal(results.pop()[0],'alias');
@@ -46,7 +46,7 @@ const wait=()=>new Promise(r=>setImmediate(r));
  const saved=requests.length;player.speak('नमस्कार','mr','mr-IN',1.2,'cache');await wait();assert.equal(requests.length,saved);assert.equal(audios.at(-1).playbackRate,1.2);player.stop();assert.equal(results.pop()[0],'cache');
  // Other languages continue to use browser voice, falling back to basic speech.
  fetchImpl=async()=>wav('Basic eSpeak','1');voices=[{lang:'es-ES',localService:true}];
- player.speak('Hola','es','es-ES',1,'2');await wait();
+ player.speak('Bonjour','fr','fr-FR',1,'2');await wait();
  assert.equal(JSON.parse(requests.at(-1).opts.body).voiceMode,'basic');
  player.stop();assert.equal(results.pop()[0],'2');
  // Stop before a pending audio download finishes, and never speak stale audio.
@@ -61,5 +61,5 @@ const wait=()=>new Promise(r=>setImmediate(r));
  voices=[{lang:'tl-PH',localService:true}];assert.ok(player.chooseVoice('fil-PH',false));
  pref='fast';voices=[{lang:'vi-VN',localService:true}];fetchImpl=async()=>wav();player.speak('Xin chào','vi','vi-VN',1,'fast');await wait();assert.equal(JSON.parse(requests.at(-1).opts.body).voiceMode,'natural');player.stop();assert.equal(results.pop()[0],'fast');
  assert.ok(revoked.length>=2);assert.ok(progress.some(x=>x.includes('neural')));
- console.log('PASS all 10 neural routes, cache, fast mode, voice labeling, endpoint mismatch/recovery, speed, pause, stop, stale requests and offline isolation.');
+ console.log('PASS all 15 neural routes, cache, fast mode, voice labeling, endpoint mismatch/recovery, speed, pause, stop, stale requests and offline isolation.');
 })().catch(e=>{console.error(e);process.exitCode=1});

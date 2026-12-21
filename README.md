@@ -1,4 +1,12 @@
-# LinguaFlow Web 2.5.15 — faster voice playback and expanded translation
+# LinguaFlow Web 2.5.16 — expanded neural voice server for Quest
+
+## New in 2.5.16
+
+Adds Piper neural German (Thorsten), Spanish (Davefx), Hindi (Pratham) and Mandarin Chinese (Xiao Ya) with Chinese Traditional text converted to Simplified for Mandarin speech. Existing Assamese, Bengali and other voices are unchanged. These are candidate voices: the Render bootstrap downloads each pinned model and runs real WAV smoke tests. A failed optional voice is reported, not substituted silently or allowed to block translation deployment. Hindi and Mandarin datasets include non-commercial terms; use personally and consult model cards before redistribution/commercial use. The Korean-to-English server route is also prepared and smoke-tested when available at build time.
+
+Replace GitHub root files and redeploy Render. Keep the existing build command: python -m pip install -r requirements.txt && python server_models.py --bootstrap && python -m py_compile server.py (the bootstrap already invokes neural_speech.py). Confirm /api/health gives 2.5.16 and /api/speech lists the new voices as ready. Each new model downloads about 60 MB on Render, not on Quest. No API key required. Actual speech and translation model downloads and inference were not run in the development workspace. The Render build performs these checks.
+
+## Previous releases
 
 ## New in this release
 
@@ -78,7 +86,7 @@ not load the entire lesson. No API key or desktop companion is needed.
    may take considerably longer, especially OPUS archive conversion.
    No API key or browser/phone language pack is required. The weights are
    downloaded only to the server, not included in the source ZIP.
-4. Check https://linguaflow-nx3y.onrender.com/api/health for version 2.5.15.
+4. Check https://linguaflow-nx3y.onrender.com/api/health for version 2.5.16.
    Then reload https://screamsoda.github.io/linguaflow/ with Ctrl+Shift+R.
    The GitHub and Render versions must both be current.
 

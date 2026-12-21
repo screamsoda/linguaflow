@@ -13,7 +13,18 @@ PIPER_AR = "ar/ar_JO/kareem/medium/ar_JO-kareem-medium.onnx"
 PIPER_VI = "vi/vi_VN/vais1000/medium/vi_VN-vais1000-medium.onnx"
 PIPER_TA = "ta/ta_IN/google/medium/ta_IN-google-medium.onnx"
 PIPER_GU = "gu/gu_IN/google/medium/gu_IN-google-medium.onnx"
+# Snapshot enumerates these Piper voice files in voices.json.
+PIPER_REV = "5b44ec7bab7c5822cfec48fbd5aa99db71a823d6"
+def piper_entry(label,folder,filename,sample,license):
+    model=folder+"/"+filename+".onnx"
+    return ("Piper neural ("+label+")","rhasspy/piper-voices",PIPER_REV,
+            (model,model+".json",folder+"/MODEL_CARD"),sample,license)
 VOICES = {
+    "de": piper_entry("Thorsten, German","de/de_DE/thorsten/medium","de_DE-thorsten-medium","Guten Tag. Wie geht es Ihnen?","Dataset CC0"),
+    "es": piper_entry("Davefx, Spanish","es/es_ES/davefx/medium","es_ES-davefx-medium","Hola. ¿Cómo estás hoy?","Dataset CC0"),
+    "hi": piper_entry("Pratham, Hindi","hi/hi_IN/pratham/medium","hi_IN-pratham-medium","नमस्ते। आप कैसे हैं?","Dataset CC BY-NC-SA 4.0"),
+    "zh-CN": piper_entry("Xiao Ya, Mandarin","zh/zh_CN/xiao_ya/medium","zh_CN-xiao_ya-medium","你好！今天过得怎么样？","Non-commercial dataset; see model card"),
+
     "as": ("MMS neural", "naklitechie/mms-tts-as-ONNX", "603c21a5120d0d967f109ec6abe5e05923ca073f", MMS_FILES, "নমস্কাৰ। আপুনি কেনে আছে?", "CC BY-NC 4.0"),
     "bn": ("MMS neural", "naklitechie/mms-tts-bn-ONNX", "8e6501cf9a255dcdb83a1c1a28d6fb7d95957fd1", MMS_FILES, "নমস্কার। আপনি কেমন আছেন?", "CC BY-NC 4.0"),
     "mr": ("MMS neural", "naklitechie/mms-tts-mr-ONNX", "96e4d4ed1f379ea1205aac504423b1b4ab6ebe95", MMS_FILES, "नमस्कार. तुम्ही कसे आहात?", "CC BY-NC 4.0"),
@@ -52,9 +63,20 @@ def verified(lang):
     except (OSError, ValueError, KeyError, TypeError):
         return False
 
+def voice_language(lang):
+    return "zh-CN" if lang=="zh-TW" else lang
+
+def supports(lang):
+    return voice_language(lang) in VOICES
+
+def engine_name(lang):
+    return VOICES[voice_language(lang)][0]
+
 def status():
-    return {lang: {"engine": v[0], "ready": verified(lang), "license": v[5], "repo": v[1]}
+    result={lang: {"engine": v[0], "ready": verified(lang), "license": v[5], "repo": v[1]}
             for lang,v in VOICES.items()}
+    result["zh-TW"]=dict(result["zh-CN"],engine=result["zh-CN"]["engine"]+" · Traditional text converted to simplified for speech")
+    return result
 
 def download(lang):
     from huggingface_hub import hf_hub_download
@@ -343,6 +365,10 @@ def synthesize(lang,text):
     """Serialize voice and translation inference; keep one reusable voice."""
     global CACHE_BYTES
     import server_models
+    if lang=="zh-TW":
+        from opencc import OpenCC
+        text=OpenCC("t2s").convert(text)
+        lang=voice_language(lang)
     TIMING.value={}
     start=time.perf_counter()
     if lang not in VOICES or not verified(lang):

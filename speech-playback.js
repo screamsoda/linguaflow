@@ -1,8 +1,8 @@
 /* Shared stoppable neural, system and basic speech. No browser model packs. */
 (function(root){
 'use strict';
-const NATURAL=new Set(['as','bn','mr','bg','tl','ar','vi','ta','gu','km']);
-const VERSION='2.5.15';
+const NATURAL=new Set(['as','bn','mr','bg','tl','ar','vi','ta','gu','km','de','es','hi','zh-CN','zh-TW']);
+const VERSION='2.5.16';
 function createSpeechPlayer({strict,backend,done,boundary,progress=()=>{},voicePreference=()=> 'auto',env=root}){
  let active=null, prepared=null;
  const audioCache=new Map();let cacheBytes=0;

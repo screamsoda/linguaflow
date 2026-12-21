@@ -7,6 +7,17 @@ import neural_speech as n
 import server_models
 
 class NeuralTests(unittest.TestCase):
+    def test_extended_voice_manifest_and_alias(self):
+        for lang in ("de","es","hi","zh-CN"):
+            self.assertTrue(n.supports(lang))
+            entry=n.VOICES[lang]
+            self.assertEqual(len(entry[2]),40)
+            self.assertTrue(entry[3][0].endswith(".onnx"))
+            self.assertEqual(entry[3][1],entry[3][0]+".json")
+            self.assertTrue(entry[3][2].endswith("MODEL_CARD"))
+        self.assertTrue(n.supports("zh-TW"))
+        self.assertEqual(n.engine_name("zh-TW"),n.engine_name("zh-CN"))
+        self.assertEqual(n.status()["zh-TW"]["ready"],n.status()["zh-CN"]["ready"])
     def test_native_script_tokenization(self):
         config={'pad_token':'|','add_blank':True,'normalize':True,'phonemize':False}
         vocab={'|':0,'ন':1,'ম':2,' ':3}

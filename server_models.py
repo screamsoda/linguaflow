@@ -548,6 +548,15 @@ def bootstrap():
         print("Marathi regression phrase (review meaning):",result,flush=True)
     except Exception as exc:print("WARNING Marathi regression phrase:",type(exc).__name__,str(exc)[:160],flush=True)
     extra_marker.write_text(json.dumps(extra),encoding="utf-8")
+    # Prepare the reported Korean -> English live-caption route at deploy time.
+    # Optional so an unavailable upstream artifact cannot break all languages.
+    try:
+        prepare("ko","en")
+        value=translate("감사합니다.","ko","en")
+        ok=bool(re.search(r"(?i)thank",value))
+        print("PASS Korean live translation:" if ok else "WARNING Korean translation quality:",value,flush=True)
+    except Exception as exc:
+        print("WARNING Korean live route:",type(exc).__name__,str(exc)[:160],flush=True)
     # Release the last model before auxiliary library smoke checks.
     release_active_model()
     # Check full disclosed voice coverage plus actual WAV synthesis.
