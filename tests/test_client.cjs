@@ -12,6 +12,7 @@ const ctx=vm.createContext({
  LFLocal:{readyFor:()=>true,translate:async q=>{localCalls++;return {native:'local translation',j:null,engine:'Local'}}},
  fetch:async (url,opts)=>{
    calls.push({url,opts});const u=new URL(url);
+   if(u.hostname==='translate.googleapis.com'&&mode==='fast')return response(200,[[['Bonjour à tous.','Hello everyone.']]]);
    if(u.pathname==='/api/online'){
      onlineCount++;
      const data=JSON.parse(opts.body);
@@ -61,5 +62,10 @@ const run=q=>vm.runInContext(q,ctx);
  assert.equal(run("devanagariRoman('नमस्कार')"),'namaskāra');
  assert.equal(run("devanagariRoman('मी घरी जात आहे.')"),'mī gharī jāta āhe.');
  assert.equal(run("devanagariRoman('कृपया १२')"),'kṛpayā 12');
+ mode='fast';run("resetTranslationCache();translationMode='online'");
+ const fast=await run("providerTranslation('Hello everyone.','en','fr',false,true)");
+ assert.equal(fast.engine,'Direct browser Google');assert.equal(fast.native,'Bonjour à tous.');
+ assert.equal(run("checkedTranslation('Je▁suis ici.','I am here.')"),'Je suis ici.');
+ assert.throws(()=>run("checkedTranslation('Ì\u0088\u0098ì\u0083\u0089','Korean text')"),/corrupted/);
  console.log('PASS online-first, no-pack online, server preparation polling, direct diagnostic, fallback, offline isolation and default GitHub backend.');
 })().catch(e=>{console.error(e);process.exitCode=1});

@@ -1,3 +1,28 @@
+# LinguaFlow Web 2.5.17 — responsive translation
+
+## New in 2.5.17
+
+- Short text in the single, multi-language and live translators attempts the existing keyless Google endpoint directly from the browser for up to 3 seconds. This may avoid a sleeping/slow Render instance; it respects CORS, capture policy, redirects and provider throttling. On failure, the direct route cools down for 90 seconds and the established server and external fallback remain available. Online mode still needs no device pack. A direct request sends the entered/recognized text to Google, just as the prior proxy fallback did; offline mode never uses this route.
+- The five-language translator displays text and enables Listen/Play as soon as each language finishes; romanization no longer delays displaying the translation. Per-language provider, elapsed time, server load time and queue time make bottlenecks visible. Speculative voice generation is off by default (can be enabled in Settings); CPU time is reserved for translation until Listen is requested.
+- Server output removes SentencePiece boundary markers and rejects clearly corrupt Unicode and excessive untranslated Korean in English. Korean-to-English uses beam size 2, with the existing invalid-result retry; quality varies with model and source transcript. This does not guarantee a correct translation.
+- Common English target models for French, German, Italian, Portuguese, Japanese and Korean are optionally staged during the Render build, not downloaded by users. The build skips unavailable optional routes rather than breaking core translation. This increases build duration and model disk use but avoids many first-use downloads.
+- Server responses expose queue, model load, inference and total time. The /api/diagnostics result shows resident model directions and translation threads.
+- Default free-service behavior still keeps one model resident with one inference thread to avoid exhausting memory. On a larger Render instance (e.g. at least 2 GiB), optionally set LF_MODEL_CACHE_SIZE=3 and LF_TRANSLATION_THREADS=2 in Environment. The bounded LRU model cache uses measured memory headroom and evicts models when needed; voice work may also release the resident models. Do not raise these variables on the free 512 MiB service. No paid API or Windows computer is required.
+- Render free service itself can have about a one-minute cold start. If direct browser requests are blocked, this build cannot remove a hosting cold start or guarantee real-time inference on a free CPU. Direct results are experimental and provider-dependent.
+
+## Deploy and test
+
+1. Extract the ZIP; replace the web root files in your existing GitHub repository (including server.py, server_models.py, index.html, sw.js, speech-playback.js, local-translation.js and translation-worker.js).
+2. Keep the current Render build command: python -m pip install -r requirements.txt && python server_models.py --bootstrap && python -m py_compile server.py
+3. Keep the start command python server.py, PYTHON_VERSION=3.12.11, and current allowed origins. Deploy the latest commit. Check /api/health returns version 2.5.17. Reload the site.
+4. Test a short English sentence into five languages in Online mode. Observe each card's engine and timing. In Settings leave speculative voice preparation off. Repeat the same sentence, then a different sentence. A fast browser path may work without depending on Render. If it cannot, the server remains the fallback.
+5. For accurate measurements, first allow Render to wake; compare model load, server queue and inference times. If server inference remains several seconds per phrase, a larger always-on host is recommended for continuous translation.
+6. Verify Quest v1.2.4 with the same Korean video. This server version is backward-compatible with the earlier Quest clients.
+
+Validation: Python unit and real local HTTP contract tests with mocked inference, JavaScript feature and provider tests, and syntax checks. No production Render or real model inference benchmark was performed here.
+
+## Previous release (historical)
+
 # LinguaFlow Web 2.5.16 — expanded neural voice server for Quest
 
 ## New in 2.5.16

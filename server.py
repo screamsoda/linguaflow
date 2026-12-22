@@ -9,7 +9,7 @@ from collections import OrderedDict
 from email.utils import parsedate_to_datetime
 import json, os, time, webbrowser, threading
 
-VERSION = '2.5.16'
+VERSION = '2.5.17'
 import server_models
 import speech_synth, romanize_server, neural_speech
 ALLOWED = {('translate.googleapis.com', '/translate_a/single'),
@@ -204,7 +204,7 @@ class Handler(SimpleHTTPRequestHandler):
                 elif cached:
                     del MODEL_CACHE[cache_key];cached=None
             if cached:
-                return self.reply(200,dict(cached[1],cached=True,serverMs=0))
+                return self.reply(200,dict(cached[1],cached=True,serverMs=0,queueMs=0,loadMs=0,inferMs=0))
         if not MODEL_SLOTS.acquire(blocking=False):
             return self.reply(503,{'error':'Server translation is busy','code':'busy'},2)
         try:
@@ -216,7 +216,7 @@ class Handler(SimpleHTTPRequestHandler):
                 entries=[server_models.MANIFEST[server_models.key(a,b)] for a,b in server_models.route(f,t)]
             except server_models.ModelError: entries=[]
             labels={'paar':'Paar','opus':'OPUS-MT'}
-            result={'translation':value,'engine':'LinguaFlow server (CTranslate2)','source':f,'target':t,'serverMs':elapsed,
+            result={'translation':value,'engine':'LinguaFlow server (CTranslate2)','source':f,'target':t,'serverMs':elapsed,**server_models.last_timing(),
                     'modelLabel':' / '.join(labels.get(e.get('kind'),'Argos') for e in entries),
                     'experimental':any(e.get('experimental') for e in entries)}
             try:result['romanization']=romanize_server.romanize(value,t) if t not in ('hi','mr') else ''

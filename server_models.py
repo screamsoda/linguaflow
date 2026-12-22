@@ -7,7 +7,8 @@ from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 from urllib.request import Request, build_opener, HTTPRedirectHandler
 from concurrent.futures import ThreadPoolExecutor
-from threading import Lock
+from collections import OrderedDict
+from threading import Lock, local
 import argparse, gc, importlib.util, json, os, re, shutil, stat, tempfile, time, zipfile, subprocess, sys
 
 ROOT = Path(__file__).resolve().parent
@@ -35,6 +36,16 @@ DOWNLOADS = ThreadPoolExecutor(max_workers=1, thread_name_prefix="lf-model")
 PENDING = {}
 FAILED = {}
 ACTIVE = None
+MODEL_POOL = OrderedDict()
+def bounded_env(name,default,low,high):
+    try:return max(low,min(high,int(os.getenv(name,str(default)))))
+    except ValueError:return default
+# Free Render keeps one resident model. Raise only on a higher-memory instance.
+MODEL_CACHE_SIZE=bounded_env("LF_MODEL_CACHE_SIZE",1,1,5)
+TRANSLATION_THREADS=bounded_env("LF_TRANSLATION_THREADS",1,1,4)
+TIMINGS=local()
+def last_timing():return dict(getattr(TIMINGS,"value",{}))
+
 # Restrict the model loader and inference to the smallest practical CPU footprint.
 os.environ.setdefault("OMP_NUM_THREADS", "1")
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
@@ -309,29 +320,48 @@ def ensure_route(f,t):
                 DOWNLOADS.submit(_download,a,b)
     raise ModelError("Preparing language model on the server (nothing is downloaded to your browser).","preparing")
 
+def _trim_memory():
+    gc.collect()
+    try:
+        import ctypes
+        trim=getattr(ctypes.CDLL(None), "malloc_trim", None)
+        if trim: trim(0)
+    except Exception: pass
+
 def release_active_model():
-    """Caller must hold INFERENCE, or run during single-threaded bootstrap."""
+    """Release every cached translation model before memory-intensive voice work."""
     global ACTIVE
-    if ACTIVE:
-        try: ACTIVE[1].unload_model()
-        except Exception: pass
-        ACTIVE=None
-        gc.collect()
-        try:
-            import ctypes
-            trim=getattr(ctypes.CDLL(None), "malloc_trim", None)
-            if trim: trim(0)
-        except Exception: pass
+    models=list(MODEL_POOL.values())
+    if ACTIVE and not any(x is ACTIVE for x in models):models.append(ACTIVE)
+    for item in models:
+        try:item[1].unload_model()
+        except Exception:pass
+    MODEL_POOL.clear();ACTIVE=None
+    if models:_trim_memory()
 
 def _load(f,t):
     global ACTIVE
     k=key(f,t)
     import neural_speech
-    neural_speech.before_translation(MANIFEST[k],bool(ACTIVE and ACTIVE[0]==k))
-    if ACTIVE and ACTIVE[0]==k: return ACTIVE[1:]
+    neural_speech.before_translation(MANIFEST[k],k in MODEL_POOL or bool(ACTIVE and ACTIVE[0]==k))
+    if k in MODEL_POOL:
+        ACTIVE=MODEL_POOL[k];MODEL_POOL.move_to_end(k)
+        return ACTIVE[1:]
+    if ACTIVE and ACTIVE[0]==k:return ACTIVE[1:]
     started=time.perf_counter()
-    # Free old model before loading a new one for the small Render instance.
-    release_active_model()
+    if MODEL_CACHE_SIZE==1:
+        release_active_model()
+    else:
+        # A conservative memory check prevents multi-model caching on a 512 MiB service.
+        head=neural_speech.available_mib()
+        reserve=max(300,int(MANIFEST[k].get("estimatedMiB",115))*3)
+        while MODEL_POOL and (len(MODEL_POOL)>=MODEL_CACHE_SIZE or head is None or head<reserve):
+            _,old=MODEL_POOL.popitem(last=False)
+            if ACTIVE is old:ACTIVE=None
+            try:old[1].unload_model()
+            except Exception:pass
+            del old
+            _trim_memory();head=neural_speech.available_mib()
     import ctranslate2
     import sentencepiece
     path=installed_path(f,t)
@@ -340,9 +370,11 @@ def _load(f,t):
     sp=sentencepiece.SentencePieceProcessor(model_file=str(path/("source.spm" if opus else "sentencepiece.model")))
     target_sp=sentencepiece.SentencePieceProcessor(model_file=str(path/"target.spm")) if opus else sp
     tr=ctranslate2.Translator(str(path/"model"),device="cpu",compute_type="int8",
-                              inter_threads=1,intra_threads=1)
+                              inter_threads=1,intra_threads=TRANSLATION_THREADS)
     prefix=meta.get("target_prefix") or ""
     ACTIVE=(k,tr,sp,target_sp,prefix)
+    MODEL_POOL[k]=ACTIVE
+    if hasattr(TIMINGS,"value"):TIMINGS.value["loadMs"]+=round((time.perf_counter()-started)*1000)
     print("Server model loaded:",k,round(time.perf_counter()-started,2),"s",flush=True)
     return tr,sp,target_sp,prefix
 
@@ -359,8 +391,15 @@ def _segments(line):
 # Obvious UI/translation-corpus artifacts, not a semantic accuracy test.
 ARTIFACT = re.compile(r"@\s*(?:action|info|label|title|option|item|tooltip|button|menu|status|warning|error|context)\b|</?(?:g|x|ph|mrk|seg|span|div)\b[^>]*>|\[UNK\]|<unk>",re.I)
 TARGET_SCRIPT = {"mr":r"[\u0900-\u097f]","hi":r"[\u0900-\u097f]","ta":r"[\u0b80-\u0bff]","gu":r"[\u0a80-\u0aff]","as":r"[\u0980-\u09ff]","bn":r"[\u0980-\u09ff]","km":r"[\u1780-\u17ff]","bg":r"[\u0400-\u04ff]","zh":r"[\u3400-\u9fff]","ar":r"[\u0600-\u06ff]"}
+def normalize_output(out):
+    # SentencePiece underscore is a token boundary, not visible text.
+    return "\n".join(re.sub(r"[ \t]+"," ",x.replace("\u2581"," ")).strip() for x in out.split("\n"))
 def output_quality(source,out,target):
     if not out or not out.strip():return False
+    if re.search(r"[\u0080-\u009f\ufffd]|(?:Ã|Â|ì|ë)[\u0080-\u00bf]",out):return False
+    if target=="en" and re.search(r"[\uac00-\ud7af]",source):
+        hangul=len(re.findall(r"[\uac00-\ud7af]",out))
+        if hangul>max(1,len(out)//8):return False
     if ARTIFACT.search(out) and not ARTIFACT.search(source):return False
     # Don't reject isolated names, URLs, digits, or abbreviations. A phrase
     # of normal prose must contain the expected script for these targets.
@@ -390,13 +429,13 @@ def _translate_direction(text,f,t):
     def flush():
         if not batch:return
         limit=min(384,max(32,4*max(map(len,batch))+16))
-        opts={"beam_size":2 if t=="mr" else BEAM_SIZE,"max_decoding_length":limit,"replace_unknowns":True,"max_batch_size":4}
+        opts={"beam_size":2 if t=="mr" or (f,t)==("ko","en") else BEAM_SIZE,"max_decoding_length":limit,"replace_unknowns":True,"max_batch_size":4}
         if prefix:opts["target_prefix"]=[[prefix] for _ in batch]
         results=tr.translate_batch(list(batch),**opts)
         def decoded(hyp):
             if prefix and hyp and hyp[0]==prefix:hyp=hyp[1:]
             if compact:hyp=[p for p in hyp if p!="</s>"]
-            return target_sp.decode(hyp).strip()
+            return normalize_output(target_sp.decode(hyp))
         for i,part,source,result in zip(indices,batch,originals,results):
             hyp=result.hypotheses[0]
             bad=suspicious(hyp,part,limit)
@@ -431,19 +470,24 @@ def converter(direction):
     return OpenCC(direction)
 
 def translate(text,f,t):
+    TIMINGS.value={"queueMs":0,"loadMs":0,"inferMs":0}
     traditional_source=f in ("zh-TW","zt")
     traditional_target=t in ("zh-TW","zt")
     if f==t:return text
     pairs=ensure_route(f,t)
     if not pairs and not (traditional_source or traditional_target):return text
+    queued_at=time.perf_counter()
     if not INFERENCE.acquire(timeout=20):
         raise ModelError("Server translation is busy. Retrying shortly.","busy")
+    TIMINGS.value["queueMs"]=round((time.perf_counter()-queued_at)*1000)
+    work_at=time.perf_counter()
     try:
         if traditional_source:text=converter("t2s").convert(text)
         for a,b in pairs: text=_translate_direction(text,a,b)
         if traditional_target:text=converter("s2t").convert(text)
         return text
     finally:
+        TIMINGS.value["inferMs"]=max(0,round((time.perf_counter()-work_at)*1000)-TIMINGS.value["loadMs"])
         INFERENCE.release()
 
 def language_coverage():
@@ -470,6 +514,7 @@ def status():
         "engine":"LinguaFlow server (Argos/OPUS-MT/Paar/CTranslate2)",
         "compactIndicDirections":[k for k,e in MANIFEST.items() if e.get("kind")=="paar"],
         "activeDirection":ACTIVE[0] if ACTIVE else None,
+        "residentDirections":list(MODEL_POOL),"modelCacheSize":MODEL_CACHE_SIZE,"translationThreads":TRANSLATION_THREADS,
         "beamSize":BEAM_SIZE,
         "dependenciesAvailable":deps_ready(),
         "coreInstalled":all(installed(*pair) for pair in CORE),
@@ -540,6 +585,14 @@ def bootstrap():
         except Exception as exc:
             extra[k]={"verified":False,"experimental":bool(MANIFEST[k].get("experimental"))}
             print("WARNING new route not verified:",k,type(exc).__name__,str(exc)[:160],flush=True)
+    # Pre-stage common additional five-language targets at build time, so
+    # first use does not require a series of live model downloads.
+    for a,b in (("en","fr"),("en","de"),("en","it"),("en","pt"),("en","ja"),("en","ko")):
+        if key(a,b) not in MANIFEST:continue
+        try:
+            prepare(a,b)
+            print("Prepared common target:",key(a,b),flush=True)
+        except Exception as exc:print("WARNING optional common model:",key(a,b),type(exc).__name__,flush=True)
     # Exercise the actual reported phrase using the model, not a canned answer.
     try:
         phrase="testing speech all the time"
