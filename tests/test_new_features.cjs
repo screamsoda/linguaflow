@@ -33,6 +33,17 @@ context.window=context;vm.runInContext(html.slice(start,end),context);const e=x=
  source.value='es';target.value='en';$('w200Level').value='0';await e('w200Load()');assert.equal(e('w200.order[0].a.native'),'yo');assert.equal(e('w200.order[0].b.native'),'I');
  target.value='it';fail=true;await e('w200Load()');assert.equal($('w200Retry').hidden,false);fail=false;await e('w200Load(true)');assert.equal(e('w200.rows.filter(r=>r.a&&r.b).length'),50);
  assert.equal(e('poiData.length'),50);assert.equal(e('poiData.every(p=>p.sub.length>=2&&p.history&&p.food&&p.plan&&p.prep&&p.season)'),true);assert(e('poiLand.length')>100);e('poiWorldDraw()');assert.equal($('poiPins').children.length,50);e('poiChoose(0)');assert.match($('poiName').textContent,/Disneyland/);assert.match(e('poi.qa.at(-1)[1]'),/Lightning Lane/);assert($('poiLocal').children.length>1);
+ const burj=e('poiData.findIndex(p=>p.name.includes("Burj Khalifa"))');
+ $('poiMapMode').value='map';e('poiChoose('+burj+')');
+ const tileLayer=$('poiLocal').children.find(x=>x.className==='poi-tiles');
+ assert(tileLayer&&tileLayer.children.length>0);
+ assert(tileLayer.children.every(x=>/^https:\/\/tile\.openstreetmap\.org\/\d+\/\d+\/\d+\.png$/.test(x.src)));
+ const pins=$('poiLocal').children.filter(x=>x.className==='poi-localpin');
+ assert.equal(pins.length,4);assert.equal(new Set(pins.map(x=>x.style.left+','+x.style.top)).size,4);
+ for(const tile of tileLayer.children)tile.onerror();assert.match($('poiMapStatus').textContent,/unavailable/);
+ $('poiMapMode').value='diagram';e('poiLocalMap()');assert(!$('poiLocal').children.some(x=>x.className==='poi-tiles'));
+ $('poiMapMode').value='map';context.translationMode='offline';e('poiLocalMap()');assert(!$('poiLocal').children.some(x=>x.className==='poi-tiles'));context.translationMode='online';
+
  target.value='en';source.value='es';$('scanAuto').checked=true;e('lo.from="es";lo.to="en";lo.auto=true;lo.active=true;');await e('loProcess("Hola",lo.epoch)');await e('loProcess("Hola",lo.epoch)');assert.equal(e('lo.lines.length'),1);$('loPause').onclick();await e('loProcess("Adios",lo.epoch)');assert.equal(e('lo.lines.length'),1);$('loPause').onclick();await e('loProcess("Adios",lo.epoch)');assert.equal(e('lo.lines.length'),2);$('loStop').onclick();$('loSave').onclick();assert.match(saved,/Hola\nen Hola/);assert.match(saved,/Adios\nen Adios/);
  // Regression: all travel items include complete stored content, and images are JPEG data rather than external requests.
  assert.equal(e('poiData.reduce((n,p)=>n+p.sub.length,0)'),103);

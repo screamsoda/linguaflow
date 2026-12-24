@@ -2,7 +2,7 @@
 (function(root){
 'use strict';
 const NATURAL=new Set(['as','bn','mr','bg','tl','ar','vi','ta','gu','km','de','es','hi','zh-CN','zh-TW']);
-const VERSION='2.5.17';
+const VERSION='2.5.19';
 function createSpeechPlayer({strict,backend,done,boundary,progress=()=>{},voicePreference=()=> 'auto',env=root}){
  let active=null, prepared=null;
  const audioCache=new Map();let cacheBytes=0;

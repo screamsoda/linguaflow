@@ -9,7 +9,7 @@ from collections import OrderedDict
 from email.utils import parsedate_to_datetime
 import json, os, time, webbrowser, threading
 
-VERSION = '2.5.17'
+VERSION = '2.5.21'
 import server_models
 import speech_synth, romanize_server, neural_speech
 ALLOWED = {('translate.googleapis.com', '/translate_a/single'),
@@ -240,7 +240,7 @@ class Handler(SimpleHTTPRequestHandler):
             MODEL_SLOTS.release()
 
     def do_HEAD(self):
-        if urlsplit(self.path).path not in ('/','/index.html','/local-translation.js','/translation-worker.js','/speech-playback.js','/sw.js'):
+        if urlsplit(self.path).path not in ('/', '/index.html', '/local-translation.js', '/translation-worker.js', '/speech-playback.js', '/sw.js', '/photo-vision-worker.js', '/photo-model/tf.min.js', '/photo-model/coco-ssd.min.js', '/photo-model/model.json', '/photo-model/group1-shard1of5', '/photo-model/group1-shard2of5', '/photo-model/group1-shard3of5', '/photo-model/group1-shard4of5', '/photo-model/group1-shard5of5', '/photo-model/tf-backend-wasm.js', '/photo-model/tfjs-backend-wasm.wasm', '/photo-model/tfjs-backend-wasm-simd.wasm', '/photo-model/tfjs-backend-wasm-threaded-simd.wasm', '/photo-model/extra-classifier.json', '/photo-model/extra-classifier.bin', '/photo-model/extra-labels.json', '/photo-model/pose-model.json', '/photo-model/movenet-lightning.bin', '/actions/throw.gif', '/actions/cook.gif', '/actions/run.gif', '/actions/talk.gif', '/actions/hit.gif', '/actions/climb.gif', '/actions/remember.gif', '/actions/think.gif', '/actions/decide.gif', '/actions/get-angry.gif', '/actions/be-tired.gif', '/actions/walk.gif', '/actions/jump.gif', '/actions/dance.gif', '/actions/listen.gif', '/actions/read.gif', '/actions/write.gif', '/actions/eat.gif', '/actions/drink.gif', '/actions/sleep.gif', '/actions/lift.gif', '/actions/open.gif', '/actions/wait.gif', '/actions/smile.gif'):
             self.send_response(404);self.end_headers();return
         return super().do_HEAD()
 
@@ -260,7 +260,7 @@ class Handler(SimpleHTTPRequestHandler):
                               for host, _ in sorted(ALLOWED)}})
         if p.path not in ('/api/translate', '/translate'):
             # Serve only the website assets, never private model/cache/source paths.
-            if p.path not in ('/','/index.html','/local-translation.js','/translation-worker.js','/speech-playback.js','/sw.js'):
+            if p.path not in ('/', '/index.html', '/local-translation.js', '/translation-worker.js', '/speech-playback.js', '/sw.js', '/photo-vision-worker.js', '/photo-model/tf.min.js', '/photo-model/coco-ssd.min.js', '/photo-model/model.json', '/photo-model/group1-shard1of5', '/photo-model/group1-shard2of5', '/photo-model/group1-shard3of5', '/photo-model/group1-shard4of5', '/photo-model/group1-shard5of5', '/photo-model/tf-backend-wasm.js', '/photo-model/tfjs-backend-wasm.wasm', '/photo-model/tfjs-backend-wasm-simd.wasm', '/photo-model/tfjs-backend-wasm-threaded-simd.wasm', '/photo-model/extra-classifier.json', '/photo-model/extra-classifier.bin', '/photo-model/extra-labels.json', '/photo-model/pose-model.json', '/photo-model/movenet-lightning.bin', '/actions/throw.gif', '/actions/cook.gif', '/actions/run.gif', '/actions/talk.gif', '/actions/hit.gif', '/actions/climb.gif', '/actions/remember.gif', '/actions/think.gif', '/actions/decide.gif', '/actions/get-angry.gif', '/actions/be-tired.gif', '/actions/walk.gif', '/actions/jump.gif', '/actions/dance.gif', '/actions/listen.gif', '/actions/read.gif', '/actions/write.gif', '/actions/eat.gif', '/actions/drink.gif', '/actions/sleep.gif', '/actions/lift.gif', '/actions/open.gif', '/actions/wait.gif', '/actions/smile.gif'):
                 return self.reply(404,{'error':'Not found'})
             return super().do_GET()
         if not self.origin_allowed():return self.reply(403,{'error':'Origin not allowed'})
